@@ -416,8 +416,7 @@
     const rest = state.month.filter((p) => p.date >= state.today && !p.paid);
     const sum = rest.reduce((a, p) => a + p.yen, 0);
     $("rest").replaceChildren(m + "月の残り", el("b", { textContent: comma(sum) }), "円（" + rest.length + "件）");
-    const dollars = state.items.some((x) => x.currency === "ドル" && x.status === "契約中");
-    $("totals").textContent = "月平均 " + comma(state.monthlyAverage) + "円、1年で " + comma(state.yearlyTotal) + "円" + (dollars ? "。" + rateText() : "");
+    $("totals").textContent = "月平均 " + comma(state.monthlyAverage) + "円、1年で " + comma(state.yearlyTotal) + "円";
 
     const byDay = {};
     state.month.forEach((p) => { const d = parts(p.date)[2]; byDay[d] = (byDay[d] || 0) + p.yen; });
@@ -458,10 +457,6 @@
     }));
   }
 
-  function rateText() {
-    if (!state.rate) return "為替を取れていないので、ドルの契約は合計に入っていません。";
-    return "1ドル " + state.rate.rate.toFixed(2) + "円で計算";
-  }
 
   function renderList() {
     document.querySelectorAll("#tabs button").forEach((b) => {
@@ -815,7 +810,7 @@
     const amount = Number(amountText());
     const show = editorForm.elements.currency.value === "ドル" && amount > 0;
     $("converted").hidden = !show;
-    if (show) $("converted").textContent = state.rate ? "約 " + comma(Math.round(amount * state.rate.rate)) + "円。" + rateText() : "為替を取れていないので、円に換算できません。";
+    if (show) $("converted").textContent = state.rate ? "約 " + comma(Math.round(amount * state.rate.rate)) + "円" : "為替を取れていないので、円に換算できません。";
   }
 
   function resetDelete() {
