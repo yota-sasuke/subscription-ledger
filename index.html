@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="6c51bfe28dd9">
+<meta name="version" content="292f0c3a465f">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -217,22 +217,24 @@
   .paid b { font: 700 34px/1.1 var(--num); font-variant-numeric: tabular-nums; margin-right: 2px; }
   .paid small { display: block; font-size: 13px; color: var(--soft); }
   .months { list-style: none; margin: 0; padding: 0; border-radius: 12px; overflow: hidden; background: var(--sheet); }
-  .months li + li { border-top: 1px solid var(--line); }
-  .months button { display: grid; grid-template-columns: 42px 1fr 96px 20px; gap: 10px; align-items: center; width: 100%; min-height: 54px; padding: 6px 12px 6px 14px; border: 0; background: none; text-align: left; -webkit-tap-highlight-color: transparent; }
-  .months button:focus-visible { outline-offset: -3px; }
-  .months button i { display: block; height: 8px; min-width: 3px; border-radius: 2px; background: var(--bar); }
-  .months button b { font: 700 18px/1 var(--num); font-variant-numeric: tabular-nums; }
-  .months button small { font-size: 12px; }
-  .months button > span:nth-of-type(2) { text-align: right; white-space: nowrap; } /* 幅をそろえて、棒の長さを月どうしで比べられるようにする */
-  .months button svg { transition: transform .28s cubic-bezier(.32, .72, 0, 1); }
-  .months button[aria-expanded="true"] svg { transform: rotate(180deg); }
-  .months dl { margin: 0; padding: 2px 14px 12px; font-size: 14px; }
-  .months dl div { display: flex; align-items: baseline; gap: 10px; padding: 4px 0; }
-  .months dt { flex: 1; min-width: 0; display: flex; gap: 10px; overflow-wrap: anywhere; }
-  .months dt span { flex: none; width: 42px; color: var(--soft); font: 15px/1.6 var(--num); font-variant-numeric: tabular-nums; }
-  .months dd { margin: 0; white-space: nowrap; font-size: 12px; }
-  .months dd b { font: 700 16px/1.4 var(--num); font-variant-numeric: tabular-nums; }
-  @media (prefers-reduced-motion: reduce) { .months button svg { transition: none; } }
+  .months > li + li { border-top: 1px solid var(--line); }
+  .month-head { display: grid; grid-template-columns: 42px 1fr 96px 20px; gap: 10px; align-items: center; width: 100%; min-height: 54px; padding: 6px 12px 6px 14px; border: 0; background: none; text-align: left; -webkit-tap-highlight-color: transparent; }
+  .month-head:focus-visible { outline-offset: -3px; }
+  .month-head i { display: block; height: 8px; min-width: 3px; border-radius: 2px; background: var(--bar); }
+  .month-head b { font: 700 18px/1 var(--num); font-variant-numeric: tabular-nums; }
+  .month-head small { font-size: 12px; }
+  .month-head > span:nth-of-type(2) { text-align: right; white-space: nowrap; } /* 幅をそろえて、棒の長さを月どうしで比べられるようにする */
+  .month-head svg { transition: transform .28s cubic-bezier(.32, .72, 0, 1); }
+  .month-head[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .entries { list-style: none; margin: 0; padding: 0 0 8px; }
+  .entries li { position: relative; isolation: isolate; overflow: hidden; }
+  .entry { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 14px; border: 0; background: none; text-align: left; font-size: 14px; line-height: 1.45; }
+  .entry:focus-visible { outline-offset: -3px; }
+  .entry .on { flex: none; width: 42px; color: var(--soft); font: 15px/1.4 var(--num); font-variant-numeric: tabular-nums; }
+  .entry .to { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .entry .yen { white-space: nowrap; font-size: 12px; }
+  .entry .yen b { font: 700 16px/1.4 var(--num); font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) { .month-head svg { transition: none; } }
   .gate h2 { margin: 0 0 4px; font-size: 18px; }
   .gate p { margin: 0 0 16px; font-size: 14px; }
   .gate a.sub { display: inline-flex; align-items: center; text-decoration: none; font-size: 14px; }
@@ -374,6 +376,15 @@
     <div class="foot">
       <button class="danger" type="button" id="deleteItem">削除する</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="record" aria-labelledby="recordTitle">
+  <form method="dialog" id="recordForm" novalidate>
+    <div class="dialog-head"><h2 id="recordTitle"></h2><button class="close" type="button" data-close aria-label="閉じる"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button></div>
+    <label class="field"><span>サービス名</span><input name="name" autocomplete="off" maxlength="100"></label>
+    <label class="field"><span>払った金額（円）</span><input name="yen" inputmode="numeric" autocomplete="off"></label>
+    <div class="foot"><button class="danger" type="button" id="deleteRecord">削除する</button></div>
   </form>
 </dialog>
 
@@ -750,13 +761,10 @@
   function loadLog() {
     return logLoading = logLoading || (async () => {
       try {
-        while (waiting) await writing; // 支払い済みにした分が残ってから読む
+        while (waiting || logWriting) await writing; // 支払い済みにした分や、直した分が残ってから読む
+        const at = logSent;
         const next = await call("getPayments");
-        const same = !logError && JSON.stringify(next) === JSON.stringify(log);
-        logError = "";
-        log = next;
-        store.set(LOG, JSON.stringify(next));
-        if (view === "log" && !same) renderLog();
+        if (at === logSent) putLog(next); // 待っている間に画面から変えていたら、その返事の方が新しい
       } catch (e) {
         if (!key) return; // 合言葉の画面に替わっている
         logError = e.message;
@@ -767,9 +775,101 @@
     })();
   }
 
+  function putLog(next) {
+    const same = !logError && JSON.stringify(next) === JSON.stringify(log);
+    logError = "";
+    log = next;
+    store.set(LOG, JSON.stringify(next));
+    if (view === "log" && !same) renderLog();
+  }
+
   const DOWN = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 
+  const dayOf = (p) => Number(p.date.slice(5, 7)) + "/" + Number(p.date.slice(8));
+
+  // 記録 1 件。押すと直せて、左スワイプで消せる
+  function entryOf(p) {
+    const button = el("button", { type: "button", className: "entry" }, el("span", { className: "on", textContent: dayOf(p) }), el("span", { className: "to", textContent: p.name }),
+      el("span", { className: "yen" }, ...(p.yen === null ? ["金額なし"] : [el("b", { textContent: comma(p.yen) }), "円"])));
+    button.addEventListener("click", () => openRecord(p));
+    const row = el("div", { className: "row" }, button);
+    const acts = el("span", { className: "acts tail" }, actButton("end", "削除", dayOf(p) + " " + p.name + " の記録を削除", () => deleteRecord(p)));
+    const lead = el("span", { className: "acts lead" });
+    const li = el("li", { className: "swipe" }, lead, acts, row);
+    makeSwipe(li, row, lead, acts);
+    return li;
+  }
+
+  // 記録を変える呼び出し。画面は先に変えておき、最後の返事で表の内容にそろえる
+  let logWriting = 0;
+  let logSent = 0;
+  async function writeLog(next, name, args, done, undo, retry = null) {
+    log = next.sort((a, b) => a.date.localeCompare(b.date));
+    store.set(LOG, JSON.stringify(log));
+    if (view === "log") { keepRoom(); renderLog(); }
+    showToast(done, undo);
+    logWriting++;
+    logSent++;
+    const job = writing.then(() => call(name, ...args));
+    writing = job.catch(() => {});
+    let failed = null;
+    try {
+      const saved = await job;
+      if (logWriting === 1) putLog(saved);
+    } catch (e) {
+      failed = e;
+    } finally {
+      logWriting--;
+    }
+    if (!failed || !key) return;
+    showToast("記録を保存できませんでした。" + failed.message, retry, "開き直す", retry ? 0 : 8000);
+    loadLog();
+  }
+
+  function deleteRecord(p) {
+    writeLog(log.filter((x) => x !== p && !sameRecord(x, p)), "deletePayment", [p], dayOf(p) + " " + p.name + " の記録を削除しました",
+      () => writeLog([...log, p], "restorePayment", [p], dayOf(p) + " " + p.name + " の記録を元に戻しました", null));
+  }
+
+  const sameRecord = (a, b) => ["id", "date", "name", "yen"].every((k) => a[k] === b[k]);
+
+  function saveRecord(p, change, undoing = false) {
+    const next = { ...p, ...change };
+    writeLog(log.map((x) => (sameRecord(x, p) ? next : x)), "savePayment", [p, change], dayOf(p) + " " + next.name + (undoing ? " の記録を元に戻しました" : " の記録を直しました"),
+      undoing ? null : () => saveRecord(next, { name: p.name, yen: p.yen }, true), undoing ? null : () => openRecord(p, change));
+  }
+
+  // 記録の編集。閉じたときに変わっていれば保存する（契約の編集と同じ）
+  let record = null;
+  const recordForm = $("recordForm");
+  function openRecord(p, draft = p) {
+    record = p;
+    $("recordTitle").textContent = dayOf(p) + " の支払い";
+    recordForm.elements.name.value = draft.name;
+    recordForm.elements.yen.value = draft.yen === null ? "" : draft.yen;
+    enter($("record"));
+  }
+  $("record").addEventListener("left", () => {
+    const p = record;
+    record = null;
+    if (!p || !key) return;
+    const name = recordForm.elements.name.value.trim() || p.name;
+    const typed = recordForm.elements.yen.value.normalize("NFKC").replace(/[,¥\\円\s]/g, "");
+    if (name === p.name && typed === (p.yen === null ? "" : String(p.yen))) return;
+    const blank = p.yen === null && !typed; // 金額が無かった記録の、名前だけを直したとき
+    if (!blank && !/^\d{1,8}$/.test(typed)) { showToast("金額は、円の数字で入れてください。", () => openRecord(p, { name, yen: typed }), "開き直す", 0); return; }
+    saveRecord(p, { name, yen: blank ? null : Number(typed) });
+  });
+  recordForm.addEventListener("submit", (e) => { e.preventDefault(); leave($("record")); });
+  $("deleteRecord").addEventListener("click", () => {
+    const p = record;
+    record = null;
+    leave($("record"));
+    deleteRecord(p);
+  });
+
   function renderLog() {
+    if (opened && $("logView").contains(opened)) opened = null;
     const parts = [];
     if (logError) parts.push(el("div", { className: "notice" }, el("p", { textContent: logError })));
     if (!log || !log.length) {
@@ -812,11 +912,9 @@
       const total = sum(inMonth);
       const bar = el("i", {});
       bar.style.width = total / max * 100 + "%";
-      const button = el("button", { type: "button" }, el("span", { textContent: Number(m.slice(5)) + "月" }), bar, el("span", {}, el("b", { textContent: comma(total) }), el("small", { textContent: "円" })));
+      const button = el("button", { type: "button", className: "month-head" }, el("span", { textContent: Number(m.slice(5)) + "月" }), bar, el("span", {}, el("b", { textContent: comma(total) }), el("small", { textContent: "円" })));
       button.insertAdjacentHTML("beforeend", DOWN);
-      const fold = el("div", { className: "fold", id: "log-" + m }, el("div", {}, el("dl", {}, ...inMonth.map((p) => el("div", {},
-        el("dt", {}, el("span", { textContent: Number(p.date.slice(5, 7)) + "/" + Number(p.date.slice(8)) }), p.name),
-        el("dd", {}, ...(p.yen === null ? ["金額なし"] : [el("b", { textContent: comma(p.yen) }), "円"])))))));
+      const fold = el("div", { className: "fold", id: "log-" + m }, el("div", {}, el("ul", { className: "entries" }, ...inMonth.map(entryOf))));
       const set = (open) => { button.setAttribute("aria-expanded", String(open)); fold.classList.toggle("open", open); };
       button.setAttribute("aria-controls", fold.id);
       set(openMonths.has(m));
@@ -840,14 +938,6 @@
     const li = el("li", {}, row);
     li.dataset.id = item.id;
     addSwipe(li, row, item);
-    // スワイプの続きのタップは、編集にもベルにも渡さない
-    row.addEventListener("click", (e) => {
-      if (tapped !== li && !swallowClick) return;
-      e.stopPropagation();
-      if (tapped === li) setOpen(li, false);
-      tapped = null;
-      swallowClick = false;
-    }, true);
     // 描き直さずに state だけ新しくなることがあるので、押した時点の内容を引き直す
     detail.addEventListener("click", () => openEditor(state.items.find((x) => x.id === item.id)));
     return li;
@@ -895,12 +985,14 @@
   const actsOf = (li, side) => li.querySelector(side < 0 ? ".tail" : ".lead");
   function actsWidth(li, side) { return actsOf(li, side).childElementCount * ACT_WIDTH; }
 
+  function actButton(className, label, spoken, run) {
+    const button = el("button", { type: "button", className, textContent: label, ariaLabel: spoken });
+    button.addEventListener("click", run);
+    return button;
+  }
+
   function addSwipe(li, row, item) {
-    const act = (className, label, spoken, run) => {
-      const button = el("button", { type: "button", className, textContent: label, ariaLabel: item.name + " を" + spoken });
-      button.addEventListener("click", run);
-      return button;
-    };
+    const act = (className, label, spoken, run) => actButton(className, label, item.name + " を" + spoken, run);
     const acts = el("span", { className: "acts tail" });
     const lead = el("span", { className: "acts lead" });
     if (item.status === "解約済") {
@@ -912,6 +1004,19 @@
       acts.append(act("end", "解約", "解約済みにする", () => markStatus(item, "解約済")));
       lead.append(isCounted(item) ? act("undo", "試算から外す", "試算から外す", () => markCounted(item, false)) : act("", "試算に戻す", "試算に戻す", () => markCounted(item, true)));
     }
+    makeSwipe(li, row, lead, acts);
+  }
+
+  // 行を横に動かすと、左スワイプで acts、右スワイプで lead が出るようにする
+  function makeSwipe(li, row, lead, acts) {
+    // スワイプの続きのタップは、中のボタンに渡さない
+    row.addEventListener("click", (e) => {
+      if (tapped !== li && !swallowClick) return;
+      e.stopPropagation();
+      if (tapped === li) setOpen(li, false);
+      tapped = null;
+      swallowClick = false;
+    }, true);
     [acts, lead].forEach((side) => side.addEventListener("focusout", (e) => { if (e.relatedTarget && !side.contains(e.relatedTarget)) setOpen(li, 0); }));
     li.classList.add("swipe");
     li.append(lead, acts);
@@ -973,7 +1078,7 @@
     if (!li) return;
     const side = sideOf(li);
     const to = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (side && (e.key === "Escape" || to === -side)) { li.querySelector(".detail").focus(); setOpen(li, 0); }
+    if (side && (e.key === "Escape" || to === -side)) { li.querySelector(".row button").focus(); setOpen(li, 0); }
     if (!side && to && actsWidth(li, to)) { setOpen(li, to); actsOf(li, to).querySelector("button").focus(); }
   });
 
@@ -1749,7 +1854,7 @@
     try {
       while (waiting) await writing; // 保存の途中なら、終わってから読む
       const [newer] = await Promise.all([hasNewer(), early || load(), new Promise((r) => setTimeout(r, 600))]);
-      if (newer && !waiting && !document.querySelector("dialog[open]")) location.reload();
+      if (newer && !waiting && !logWriting && !document.querySelector("dialog[open]")) location.reload();
     } finally {
       refreshing = false;
       showPull(0, 70);
