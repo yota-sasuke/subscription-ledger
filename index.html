@@ -9,8 +9,14 @@
 <meta name="theme-color" content="#1d4a4f" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0a3338" media="(prefers-color-scheme: dark)">
 <!-- 台帳の内容を、Google の窓口より外へは送れないようにする -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'self'">
-<link rel="icon" href="data:,">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'self'">
+<!-- ホーム画面に置いたときの名前とアイコン。ファイルは icon/ から 公開.js が出す -->
+<link rel="manifest" href="app.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-title" content="サブスク管理">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
   :root {
     --paper: #e9f0ee;
@@ -47,6 +53,8 @@
     font: 16px/1.6 "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", sans-serif;
     -webkit-text-size-adjust: 100%;
   }
+  /* ホーム画面から開くと、時計や電池の下まで画面になる。一覧がそこへ重ならないように、表紙の色で覆う */
+  body::before { content: ""; position: fixed; z-index: 3; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); background: var(--deep); }
   button, input, select, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; }
   :focus-visible { outline: 3px solid var(--bar); outline-offset: 2px; }
@@ -274,7 +282,7 @@
   </section>
   <div class="notice" id="loadError" hidden><p></p><button class="sub" type="button" id="reload">読み込み直す</button></div>
   <div class="notice" id="lineNotice" hidden><p>LINE がまだつながっていません。今はメールで届きます。</p><button class="sub" type="button" id="lineSetup">LINE をつなぐ</button></div>
-  <section class="found" id="found" aria-labelledby="foundTitle" hidden><h2 id="foundTitle">支払いメールから見つけた契約</h2><div id="foundList"></div><p class="error" role="alert" hidden></p></section>
+  <section class="found" id="found" aria-labelledby="foundTitle" hidden><h2 id="foundTitle">支払いメールのお知らせ</h2><div id="foundList"></div><p class="error" role="alert" hidden></p></section>
   <div class="tabs" id="tabs" hidden>
     <button type="button" data-status="契約中"></button>
     <button type="button" data-status="解約済"></button>
@@ -411,6 +419,7 @@
       $("gate").hidden = true;
       ["sum", "chart"].forEach((id) => { $(id).hidden = false; });
       apply(next);
+      openWanted(true);
     });
   });
 
@@ -538,6 +547,21 @@
   function renderFound() {
     $("found").hidden = !state.candidates.length;
     $("foundList").replaceChildren(...state.candidates.map((c) => {
+      const item = c.itemId && state.items.find((x) => x.id === c.itemId);
+      if (item) {
+        const fix = el("button", { type: "button", className: "main", textContent: "この金額に直す" });
+        const keep = el("button", { type: "button", className: "sub", textContent: "そのままにする" });
+        fix.addEventListener("click", () => fixPrice(c));
+        keep.addEventListener("click", () => {
+          state.candidates = state.candidates.filter((x) => x.id !== c.id);
+          renderFound();
+          write("dismissCandidate", c.id);
+        });
+        return el("article", {},
+          el("div", { className: "head" }, el("b", { textContent: item.name }), priceOf({ ...c, status: "" })),
+          el("p", {}, "台帳は " + (item.currency === "ドル" ? "$" + item.amount.toFixed(2) : comma(item.amount) + "円") + "です。金額が変わったようです。", el("br", {}), dateLabel(c.date) + " " + c.subject, el("br", {}), c.from, el("br", {}), "受信: " + c.account),
+          el("div", { className: "buttons" }, keep, fix));
+      }
       const add = el("button", { type: "button", className: "main", textContent: "台帳に追加する" });
       const drop = el("button", { type: "button", className: "sub", textContent: "対象外にする" });
       add.addEventListener("click", () => openEditor(null, c));
@@ -767,6 +791,24 @@
   }
 
   // 保存を待たずに画面を先に動かし、裏で表に書く
+  // 台帳の金額を、支払いメールの金額に合わせる。back があれば元の金額に戻す
+  function fixPrice(c, back = null) {
+    const item = state.items.find((x) => x.id === c.itemId);
+    if (!item) return;
+    const old = { amount: item.amount, currency: item.currency };
+    const { amount, currency } = back || c;
+    const yen = currency !== "ドル" ? amount : state.rate ? Math.round(amount * state.rate.rate) : null;
+    const before = yearlyOf(item);
+    Object.assign(item, { amount, currency, yen });
+    state.yearlyTotal += yearlyOf(item) - before;
+    state.monthlyAverage = Math.round(state.yearlyTotal / 12);
+    state.month.filter((x) => x.id === item.id).forEach((x) => { x.yen = yen || 0; });
+    state.candidates = back ? [c, ...state.candidates] : state.candidates.filter((x) => x.id !== c.id);
+    renderFound();
+    showToast(item.name + " の金額を" + (back ? "戻しました" : "直しました"), back ? null : () => fixPrice(c, old));
+    write("setPrice", item.id, amount, currency, c.id, !back);
+  }
+
   async function write(...args) {
     renderMoved();
     try {
@@ -1165,10 +1207,10 @@
     $("testResult").hidden = true;
     submit(settingsForm, $("scanNow"), "探しています（閉じても続きます）", async (here) => {
       const result = await send("scanNow");
-      if (!here()) return result.found ? "支払いメールから " + result.found + " 件見つけました。一覧の上に出ています。" : "台帳に無いサブスクらしい支払いメールはありませんでした。";
+      if (!here()) return result.found ? "支払いメールから " + result.found + " 件見つけました。一覧の上に出ています。" : "台帳に無いサブスクも、金額の変わった契約もありませんでした。";
       renderAccounts();
       const c = result.count;
-      $("testResult").textContent = (result.found ? result.found + " 件見つけました。閉じると一覧の上に出ます。" : "過去 40 日のメールに、台帳に無いサブスクらしいものはありませんでした。") +
+      $("testResult").textContent = (result.found ? result.found + " 件見つけました。閉じると一覧の上に出ます。" : "過去 40 日のメールに、台帳に無いサブスクも、金額の変わった契約もありませんでした。") +
         "調べたのは " + c.mails + " 通、支払いらしい件名は " + c.payment + " 通（台帳にある契約 " + c.managed + "、サブスクではなさそう " + c.notRecurring + "、金額が読めない " + c.noPrice + "、前に出した候補 " + c.seen + "）です。";
       $("testResult").hidden = false;
     });
@@ -1206,12 +1248,55 @@
   $("lineSetup").addEventListener("click", () => openSettings());
   $("reload").addEventListener("click", load);
 
+  // 通知のリンク（#契約の ID）で開いたとき、その契約の行まで移って「支払い済み」「解約」を出す
+  let wanted = "";
+  function readLink() {
+    try { wanted = decodeURIComponent(location.hash.slice(1)); } catch (e) { wanted = ""; }
+    if (location.hash || location.search) history.replaceState(null, "", location.pathname);
+  }
+
+  const lineOf = (id) => [...document.querySelectorAll("#list li[data-id]")].find((x) => x.dataset.id === id);
+
+  function openWanted(latest) {
+    if (!wanted || !state) return;
+    const item = state.items.find((x) => x.id === wanted);
+    if (!item) {
+      if (latest) { wanted = ""; showToast("この契約は、もう台帳にありません。"); }
+      return;
+    }
+    if (shown !== item.status) { shown = item.status; renderList(); }
+    wanted = "";
+    lineOf(item.id).scrollIntoView({ block: "center" });
+    if (item.issue) return openEditor(item); // 金額や支払日の直しが要る契約
+    // ボタンが出ると名前が隠れるので、どの契約かを見せてから出す
+    setTimeout(() => {
+      const li = lineOf(item.id);
+      if (li && !opened && !document.querySelector("dialog[open]")) setOpen(li, -1);
+    }, 900);
+  }
+
+  window.addEventListener("hashchange", () => {
+    readLink();
+    if (!wanted) return;
+    document.querySelectorAll("dialog[open]").forEach(leave);
+    if (opened) setOpen(opened, 0);
+    openWanted(false);
+    if (wanted && state) load();
+  });
+
   async function load() {
     $("loadError").hidden = true;
     const at = sent;
     try {
       const next = await call("getState");
-      if (at === sent) apply(next); // 待っている間に画面から変えていたら、その返事の方が新しい
+      if (at === sent) { // 待っている間に画面から変えていたら、その返事の方が新しい
+        const open = opened && [opened.dataset.id, sideOf(opened)];
+        apply(next);
+        // 描き直しても、開いていた行のボタンは出したままにする
+        const li = open && !opened && lineOf(open[0]);
+        if (li) setOpen(li, open[1]);
+      }
+      openWanted(true);
     } catch (e) {
       if (!key) return; // 合言葉の画面に替わっている
       if (!state) $("rest").textContent = "表を読み込めませんでした";
@@ -1249,9 +1334,10 @@
     }
   }
 
+  readLink();
   if (key) {
     state = lastState();
-    if (state) render();
+    if (state) { render(); openWanted(false); }
     load();
   } else {
     lock();
