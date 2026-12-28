@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="292f0c3a465f">
+<meta name="version" content="4184d2798f90">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -172,7 +172,8 @@
   /* 左へスワイプすると、右端に「支払い済み」「解約」が出る */
   .swipe .row { z-index: 1; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .28s cubic-bezier(.32, .72, 0, 1); }
   .swipe.dragging .row { transition: none; }
-  .acts { position: absolute; top: 0; bottom: 0; display: flex; visibility: hidden; pointer-events: none; transition: visibility 0s .28s; }
+  /* 上下を 1px 縮める。iPhone では行の高さに端数が出て、ぴったりだと色が細くはみ出す */
+  .acts { position: absolute; top: 1px; bottom: 1px; display: flex; visibility: hidden; pointer-events: none; transition: visibility 0s .28s; }
   .acts.tail { right: 0; } /* 左スワイプで出る側 */
   .acts.lead { left: 0; } /* 右スワイプで出る側 */
   .swipe.dragging .acts, .swipe.open.at-tail .tail, .swipe.open.at-lead .lead { visibility: visible; transition: none; }
