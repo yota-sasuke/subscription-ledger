@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="078943e27d69">
+<meta name="version" content="6c51bfe28dd9">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -203,7 +203,36 @@
   }
   .missing { color: var(--seal); font-size: 13px; font-weight: 600; line-height: 1.35; }
   .ended .row { color: var(--soft); }
+  .part { margin: 28px 0 8px; font-size: 14px; font-weight: 600; color: var(--soft); }
   .gate { padding: 28px 0; }
+
+  /* 支払いの記録: 年の合計と、月ごとの棒。月を押すと内訳が開く */
+  .year { display: flex; align-items: center; gap: 4px; margin-top: 12px; }
+  .year h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .year button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 8px; background: none; }
+  .year button:first-child { margin-left: -12px; }
+  .year button:disabled { opacity: .25; cursor: default; }
+  .year svg, .months svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .paid { margin: 6px 0 16px; line-height: 1.5; }
+  .paid b { font: 700 34px/1.1 var(--num); font-variant-numeric: tabular-nums; margin-right: 2px; }
+  .paid small { display: block; font-size: 13px; color: var(--soft); }
+  .months { list-style: none; margin: 0; padding: 0; border-radius: 12px; overflow: hidden; background: var(--sheet); }
+  .months li + li { border-top: 1px solid var(--line); }
+  .months button { display: grid; grid-template-columns: 42px 1fr 96px 20px; gap: 10px; align-items: center; width: 100%; min-height: 54px; padding: 6px 12px 6px 14px; border: 0; background: none; text-align: left; -webkit-tap-highlight-color: transparent; }
+  .months button:focus-visible { outline-offset: -3px; }
+  .months button i { display: block; height: 8px; min-width: 3px; border-radius: 2px; background: var(--bar); }
+  .months button b { font: 700 18px/1 var(--num); font-variant-numeric: tabular-nums; }
+  .months button small { font-size: 12px; }
+  .months button > span:nth-of-type(2) { text-align: right; white-space: nowrap; } /* 幅をそろえて、棒の長さを月どうしで比べられるようにする */
+  .months button svg { transition: transform .28s cubic-bezier(.32, .72, 0, 1); }
+  .months button[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .months dl { margin: 0; padding: 2px 14px 12px; font-size: 14px; }
+  .months dl div { display: flex; align-items: baseline; gap: 10px; padding: 4px 0; }
+  .months dt { flex: 1; min-width: 0; display: flex; gap: 10px; overflow-wrap: anywhere; }
+  .months dt span { flex: none; width: 42px; color: var(--soft); font: 15px/1.6 var(--num); font-variant-numeric: tabular-nums; }
+  .months dd { margin: 0; white-space: nowrap; font-size: 12px; }
+  .months dd b { font: 700 16px/1.4 var(--num); font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) { .months button svg { transition: none; } }
   .gate h2 { margin: 0 0 4px; font-size: 18px; }
   .gate p { margin: 0 0 16px; font-size: 14px; }
   .gate a.sub { display: inline-flex; align-items: center; text-decoration: none; font-size: 14px; }
@@ -305,11 +334,15 @@
   <div class="notice" id="lineNotice" hidden><p>LINE がまだつながっていません。今はメールで届きます。</p><button class="sub" type="button" id="lineSetup">LINE をつなぐ</button></div>
   <section class="found" id="found" aria-labelledby="foundTitle" hidden><h2 id="foundTitle">支払いメールのお知らせ</h2><div id="foundList"></div><p class="error" role="alert" hidden></p></section>
   <div class="tabs" id="tabs" hidden>
-    <button type="button" data-status="契約中"></button>
-    <button type="button" data-status="解約済"></button>
-    <div class="order"><button type="button" id="orderOpen" aria-haspopup="menu" aria-expanded="false"></button><menu id="orderMenu" role="menu" aria-label="並び順" hidden></menu></div>
+    <button type="button" data-view="list"></button>
+    <button type="button" data-view="log">支払いの記録</button>
+    <div class="order" id="order"><button type="button" id="orderOpen" aria-haspopup="menu" aria-expanded="false"></button><menu id="orderMenu" role="menu" aria-label="並び順" hidden></menu></div>
   </div>
-  <ul class="list" id="list" hidden></ul>
+  <div id="listView" hidden>
+    <ul class="list" id="list"></ul>
+    <section id="endedBox" aria-labelledby="endedTitle"><h2 class="part" id="endedTitle"></h2><ul class="list ended" id="ended"></ul></section>
+  </div>
+  <section id="logView" aria-label="支払いの記録" hidden></section>
 </main>
 <div class="toast" id="toast" role="status" hidden><span></span><button type="button">元に戻す</button></div>
 <div class="add" id="add" hidden><button class="main" type="button" id="addItem">契約を追加</button></div>
@@ -384,6 +417,7 @@
   const KEY = "subscription-ledger.key";
   const LAST = "subscription-ledger.last";
   const OUT = "subscription-ledger.out";
+  const LOG = "subscription-ledger.log"; // 支払いの記録。開いた瞬間に出すためのつなぎ
   const DEVICE = "subscription-ledger.device";
   const ORDER = "subscription-ledger.order"; // 一覧の並び順（逆順は頭に「-」）。端末ごとに覚え、表の並びは変えない
   // 端末の保存場所。使えない設定のブラウザでは覚えないだけにする
@@ -396,8 +430,10 @@
   let state = null;
   let excluded = new Set(); // 試算に入れない契約の ID
   try { excluded = new Set(JSON.parse(store.get(OUT)) || []); } catch (e) { /* 読めなければ、全部を入れる */ }
+  try { log = JSON.parse(store.get(LOG)); } catch (e) { /* 読めなければ、読み込むのを待つ */ }
   const isCounted = (x) => !excluded.has(x.id);
-  let shown = "契約中";
+  let view = "list"; // 開いているタブ。list = 契約、log = 支払いの記録
+  let log = null; // 払った金額の記録。タブを開いたときだけ読む
   let editing = null;
   let candidate = null;
 
@@ -424,14 +460,16 @@
 
   // 合言葉が無い、または使えなくなったとき。端末に残した内容も消す
   function lock() {
-    key = state = null;
+    key = state = log = null;
+    view = "list";
     store.remove(KEY);
     store.remove(LAST);
     store.remove(OUT);
+    store.remove(LOG);
     excluded.clear();
     document.querySelectorAll("dialog[open]").forEach(leave);
-    ["sheetLink", "openSettings", "tabs", "list", "add", "found", "lineNotice", "loadError", "sum", "chart"].forEach((id) => { $(id).hidden = true; });
-    $("list").replaceChildren();
+    ["sheetLink", "openSettings", "tabs", "listView", "logView", "add", "found", "lineNotice", "loadError", "sum", "chart"].forEach((id) => { $(id).hidden = true; });
+    ["list", "ended", "logView"].forEach((id) => { $(id).replaceChildren(); });
     openChart(false);
     $("day").classList.remove("open");
     $("day").firstElementChild.replaceChildren();
@@ -499,9 +537,10 @@
     renderCover();
     $("lineNotice").hidden = state.settings.tokenSet && state.settings.userIdSet;
     $("sheetLink").href = state.sheetUrl;
-    ["sheetLink", "openSettings", "tabs", "list", "add"].forEach((id) => { $(id).hidden = false; });
+    ["sheetLink", "openSettings", "tabs"].forEach((id) => { $(id).hidden = false; });
     renderFound();
     renderList();
+    renderView();
   }
 
   function renderCover() {
@@ -667,19 +706,129 @@
 
   function renderList() {
     renderOrder();
-    document.querySelectorAll("#tabs [data-status]").forEach((b) => {
-      const count = state.items.filter((x) => x.status === b.dataset.status).length;
-      b.textContent = b.dataset.status + " " + count;
-      b.setAttribute("aria-pressed", String(b.dataset.status === shown));
-    });
-    const items = state.items.filter((x) => x.status === shown);
     // 直す必要があるものは、どの並び順でも先頭に出す
     const { by, last = () => false } = ORDERS[orderName];
-    items.sort((a, b) => (b.issue ? 1 : 0) - (a.issue ? 1 : 0) || last(a) - last(b) || (reversed ? by(b, a) : by(a, b)) || a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name, "ja"));
+    const items = [...state.items].sort((a, b) => (b.issue ? 1 : 0) - (a.issue ? 1 : 0) || last(a) - last(b) || (reversed ? by(b, a) : by(a, b)) || a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name, "ja"));
     opened = null;
-    $("list").className = "list" + (shown === "解約済" ? " ended" : "");
-    $("list").replaceChildren(...(items.length ? items.map(rowOf) : [el("li", { className: "empty", textContent: shown === "契約中" ? "契約中のサブスクはありません。下のボタンから追加できます。" : "解約したサブスクはありません。" })]));
+    const [active, ended] = ["契約中", "解約済"].map((status) => items.filter((x) => x.status === status));
+    document.querySelector("#tabs [data-view=list]").textContent = "契約中 " + active.length;
+    $("list").replaceChildren(...(active.length ? active.map(rowOf) : [el("li", { className: "empty", textContent: "契約中のサブスクはありません。下のボタンから追加できます。" })]));
+    $("endedBox").hidden = !ended.length;
+    $("endedTitle").textContent = "解約済 " + ended.length;
+    $("ended").replaceChildren(...ended.map(rowOf));
     flowTitles();
+  }
+
+  function renderView() {
+    document.querySelectorAll("#tabs [data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
+    $("listView").hidden = $("order").hidden = $("add").hidden = view !== "list";
+    $("logView").hidden = view !== "log";
+    if (view === "log") renderLog();
+  }
+
+  function openView(name) {
+    if (view === name) return;
+    if (opened) setOpen(opened, 0);
+    view = name;
+    keepRoom();
+    renderView();
+    if (view === "log") loadLog();
+  }
+
+  // 中身が短くなってもページの長さを保ち、押したところが画面の同じ高さに残るようにする
+  function keepRoom() {
+    const wrap = document.querySelector(".wrap");
+    wrap.style.minHeight = scrollY > 0 ? scrollY + innerHeight - wrap.offsetTop + "px" : "";
+  }
+
+  // 支払いの記録 -------------------------------------------------------------
+  let logYear = 0; // 見ている年
+  let logError = "";
+  let logLoading = null;
+  let openMonths = null; // 内訳を開いている月（"2026-12"）。最初は一番新しい月だけ
+
+  function loadLog() {
+    return logLoading = logLoading || (async () => {
+      try {
+        while (waiting) await writing; // 支払い済みにした分が残ってから読む
+        const next = await call("getPayments");
+        const same = !logError && JSON.stringify(next) === JSON.stringify(log);
+        logError = "";
+        log = next;
+        store.set(LOG, JSON.stringify(next));
+        if (view === "log" && !same) renderLog();
+      } catch (e) {
+        if (!key) return; // 合言葉の画面に替わっている
+        logError = e.message;
+        if (view === "log") renderLog();
+      } finally {
+        logLoading = null;
+      }
+    })();
+  }
+
+  const DOWN = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+
+  function renderLog() {
+    const parts = [];
+    if (logError) parts.push(el("div", { className: "notice" }, el("p", { textContent: logError })));
+    if (!log || !log.length) {
+      if (!logError) parts.push(el("p", { className: "empty", textContent: log ? "まだ記録はありません。支払日が来ると、ここに残ります。" : "読み込んでいます" }));
+      $("logView").replaceChildren(...parts);
+      return;
+    }
+    const sum = (list) => list.reduce((a, p) => a + (p.yen || 0), 0);
+    const years = [...new Set(log.map((p) => p.date.slice(0, 4)))].sort();
+    const thisYear = state.today.slice(0, 4);
+    if (!years.includes(logYear)) logYear = years.includes(thisYear) ? thisYear : years[years.length - 1];
+    const list = log.filter((p) => p.date.startsWith(logYear));
+    const months = [...new Set(list.map((p) => p.date.slice(0, 7)))].sort().reverse();
+    if (!openMonths) openMonths = new Set([months[0]]);
+
+    const at = years.indexOf(logYear);
+    const turn = (step, label, path) => {
+      const b = el("button", { type: "button", ariaLabel: label, disabled: !years[at + step], innerHTML: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="' + path + '"/></svg>' });
+      b.addEventListener("click", () => { logYear = years[at + step]; keepRoom(); renderLog(); });
+      return b;
+    };
+    const title = el("h2", { textContent: logYear + "年に払った額" });
+    parts.push(el("div", { className: "year" }, ...(years.length > 1 ? [turn(-1, "前の年", "M15 6l-6 6 6 6"), title, turn(1, "次の年", "M9 6l6 6-6 6")] : [title])));
+
+    // 記録を始めた年は途中からなので、いつからかを出す。前の年と比べるのは、前の年が 1 月から揃っているときだけ
+    const first = months[months.length - 1];
+    const before = log.filter((p) => p.date.startsWith(String(logYear - 1)));
+    let note = "";
+    if (!at && !first.endsWith("-01")) note = Number(first.slice(5)) + "月から記録";
+    else if (before.some((p) => p.date.slice(5, 7) === "01")) {
+      const end = logYear === thisYear ? state.today.slice(4) : "-12-31";
+      const diff = sum(list.filter((p) => p.date.slice(4) <= end)) - sum(before.filter((p) => p.date.slice(4) <= end));
+      note = "前の年の同じ時期" + (diff ? "より " + comma(Math.abs(diff)) + "円" + (diff > 0 ? "多い" : "少ない") : "と同じ");
+    }
+    parts.push(el("p", { className: "paid" }, el("b", { textContent: comma(sum(list)) }), "円", note && el("small", { textContent: note })));
+
+    const max = Math.max(1, ...months.map((m) => sum(list.filter((p) => p.date.startsWith(m)))));
+    parts.push(el("ul", { className: "months" }, ...months.map((m) => {
+      const inMonth = list.filter((p) => p.date.startsWith(m));
+      const total = sum(inMonth);
+      const bar = el("i", {});
+      bar.style.width = total / max * 100 + "%";
+      const button = el("button", { type: "button" }, el("span", { textContent: Number(m.slice(5)) + "月" }), bar, el("span", {}, el("b", { textContent: comma(total) }), el("small", { textContent: "円" })));
+      button.insertAdjacentHTML("beforeend", DOWN);
+      const fold = el("div", { className: "fold", id: "log-" + m }, el("div", {}, el("dl", {}, ...inMonth.map((p) => el("div", {},
+        el("dt", {}, el("span", { textContent: Number(p.date.slice(5, 7)) + "/" + Number(p.date.slice(8)) }), p.name),
+        el("dd", {}, ...(p.yen === null ? ["金額なし"] : [el("b", { textContent: comma(p.yen) }), "円"])))))));
+      const set = (open) => { button.setAttribute("aria-expanded", String(open)); fold.classList.toggle("open", open); };
+      button.setAttribute("aria-controls", fold.id);
+      set(openMonths.has(m));
+      button.addEventListener("click", () => {
+        const open = !openMonths.has(m);
+        if (open) openMonths.add(m); else openMonths.delete(m);
+        keepRoom();
+        set(open);
+      });
+      return el("li", {}, button, fold);
+    })));
+    $("logView").replaceChildren(...parts);
   }
 
   function rowOf(item) {
@@ -913,11 +1062,11 @@
   // 並びが変わる前の位置から、新しい位置へ滑らせる
   function renderMoved() {
     const top = {};
-    document.querySelectorAll("#list li[data-id]").forEach((li) => { top[li.dataset.id] = li.getBoundingClientRect().top; });
+    document.querySelectorAll(".list li[data-id]").forEach((li) => { top[li.dataset.id] = li.getBoundingClientRect().top; });
     renderCover();
     renderList();
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    document.querySelectorAll("#list li[data-id]").forEach((li) => {
+    document.querySelectorAll(".list li[data-id]").forEach((li) => {
       const move = top[li.dataset.id] - li.getBoundingClientRect().top;
       if (move) li.animate([{ transform: "translateY(" + move + "px)" }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.32, .72, 0, 1)" });
     });
@@ -958,7 +1107,7 @@
   const HOLD_START = 2500, HOLD_END = 1000;
   function flowTitles() {
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    document.querySelectorAll("#list .title span").forEach((name) => {
+    document.querySelectorAll(".list .title span").forEach((name) => {
       name.getAnimations().forEach((a) => a.cancel());
       if (still) return;
       const over = Math.ceil(name.getBoundingClientRect().width - name.parentNode.clientWidth);
@@ -1473,7 +1622,7 @@
     // 保存の途中で閉じたら、裏で続いていることを知らせる
     d.addEventListener("left", () => { const run = d.querySelector("form").run; if (run) showToast(run.label, null, "", 0); });
   });
-  document.querySelectorAll("#tabs [data-status]").forEach((b) => b.addEventListener("click", () => { shown = b.dataset.status; renderList(); }));
+  document.querySelectorAll("#tabs [data-view]").forEach((b) => b.addEventListener("click", () => openView(b.dataset.view)));
   $("addItem").addEventListener("click", () => openEditor(null));
   $("openSettings").addEventListener("click", () => openSettings());
   $("lineSetup").addEventListener("click", () => openSettings());
@@ -1486,7 +1635,7 @@
     if (location.hash || location.search) history.replaceState(null, "", location.pathname);
   }
 
-  const lineOf = (id) => [...document.querySelectorAll("#list li[data-id]")].find((x) => x.dataset.id === id);
+  const lineOf = (id) => [...document.querySelectorAll(".list li[data-id]")].find((x) => x.dataset.id === id);
 
   function openWanted(latest) {
     if (!wanted || !state) return;
@@ -1495,7 +1644,7 @@
       if (latest) { wanted = ""; showToast("この契約は、もう台帳にありません。"); }
       return;
     }
-    if (shown !== item.status) { shown = item.status; renderList(); }
+    openView("list");
     wanted = "";
     lineOf(item.id).scrollIntoView({ block: "center" });
     if (item.issue) return openEditor(item); // 金額や支払日の直しが要る契約
@@ -1518,6 +1667,7 @@
   async function load() {
     $("loadError").hidden = true;
     const at = sent;
+    const logged = view === "log" && loadLog();
     try {
       const next = await call("getState");
       if (at === sent) { // 待っている間に画面から変えていたら、その返事の方が新しい
@@ -1535,6 +1685,7 @@
       $("loadError").querySelector("p").textContent = e.message;
       $("loadError").hidden = false;
     }
+    await logged;
   }
 
   // スプレッドシートで直して戻ってきたときに、最新の内容を出す
