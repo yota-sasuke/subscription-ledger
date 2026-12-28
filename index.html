@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="ed16a5a4f981">
+<meta name="version" content="078943e27d69">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -1546,6 +1546,7 @@
   const PULL = 56; // ここまで開いたら、離したときに更新する
   let pull = null; // { x, y, on: 引っ張りと決まった, open: 開いた高さ }
   let refreshing = false;
+  let early = null; // 引っ張り始めた時点で始めた読み込み。離すまでの分だけ早く終わる
 
   function showPull(open, drawn) {
     $("pull").style.height = open + "px";
@@ -1569,6 +1570,7 @@
       pull.on = true;
       pull.y += 10; // 動き始めに飛ばないように、判定に使った分だけ引く
       $("pull").classList.add("held");
+      if (!waiting && !early) early = load().finally(() => { early = null; });
       return;
     }
     if (e.cancelable) e.preventDefault();
@@ -1595,7 +1597,7 @@
     showPull(PULL, 70);
     try {
       while (waiting) await writing; // 保存の途中なら、終わってから読む
-      const [newer] = await Promise.all([hasNewer(), load(), new Promise((r) => setTimeout(r, 600))]);
+      const [newer] = await Promise.all([hasNewer(), early || load(), new Promise((r) => setTimeout(r, 600))]);
       if (newer && !waiting && !document.querySelector("dialog[open]")) location.reload();
     } finally {
       refreshing = false;
