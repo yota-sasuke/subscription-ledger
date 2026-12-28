@@ -125,7 +125,7 @@
   .list li + li { border-top: 1px solid var(--line); }
   .row { position: relative; display: flex; background: var(--sheet); }
   .detail { position: relative; isolation: isolate; flex: 1; min-width: 0; display: grid; grid-template-columns: 66px 1fr auto; gap: 12px; align-items: center; min-height: 68px; padding: 10px 14px; border: 0; background: none; text-align: left; }
-  .detail:active { background: var(--paper); }
+  .row button { -webkit-tap-highlight-color: transparent; } /* 触れた所だけ色が変わると、スワイプのときにベルの所で色が分かれて見える */
   .detail:not(:last-child) { padding-right: 2px; }
   /* 前日の通知の切り替え。押せる広さは行の高さいっぱい */
   .bell { flex: none; display: grid; place-items: center end; width: 44px; padding: 0 14px 0 0; border: 0; background: none; color: var(--bar); }
