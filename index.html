@@ -144,9 +144,11 @@
   /* 左へスワイプすると、右端に「支払い済み」「解約」が出る */
   .swipe .row { z-index: 1; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .28s cubic-bezier(.32, .72, 0, 1); }
   .swipe.dragging .row { transition: none; }
-  .acts { position: absolute; top: 0; right: 0; bottom: 0; display: flex; visibility: hidden; pointer-events: none; transition: visibility 0s .28s; }
-  .swipe.dragging .acts, .swipe.open .acts { visibility: visible; transition: none; }
-  .swipe.open .acts { pointer-events: auto; } /* しまう途中で押してしまわない */
+  .acts { position: absolute; top: 0; bottom: 0; display: flex; visibility: hidden; pointer-events: none; transition: visibility 0s .28s; }
+  .acts.tail { right: 0; } /* 左スワイプで出る側 */
+  .acts.lead { left: 0; } /* 右スワイプで出る側 */
+  .swipe.dragging .acts, .swipe.open.at-tail .tail, .swipe.open.at-lead .lead { visibility: visible; transition: none; }
+  .swipe.open.at-tail .tail, .swipe.open.at-lead .lead { pointer-events: auto; } /* しまう途中で押してしまわない */
   .acts button { width: 90px; padding: 0 4px; border: 0; background: #2f7d74; color: #fff; font-size: 13px; font-weight: 600; }
   .acts .undo { background: #5b7376; }
   .acts .end { background: #c23a2e; }
@@ -165,6 +167,7 @@
   .price { font: 700 18px/1 var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .price { text-align: right; }
   .price small { font: 12px "Hiragino Sans", "Yu Gothic UI", sans-serif; margin-left: 1px; }
+  .price.out { color: var(--soft); }
   .price .usd { display: block; margin-top: 5px; font: 13px/1 var(--num); color: var(--soft); }
   .seal {
     position: absolute; z-index: -1; top: 2px; left: 2px; display: grid; place-items: center; width: 24px; height: 24px;
@@ -455,14 +458,15 @@
 
   function renderCover() {
     const [, m, today] = parts(state.today);
-    const rest = state.month.filter((p) => p.date >= state.today && !p.paid);
+    const month = state.month.filter(isCounted);
+    const rest = month.filter((p) => p.date >= state.today && !p.paid);
     const sum = rest.reduce((a, p) => a + p.yen, 0);
     $("sum").disabled = false;
     $("rest").replaceChildren(m + "月の残り", el("b", { textContent: comma(sum) }), "円（" + rest.length + "件）");
     $("totals").textContent = "月平均 " + comma(state.monthlyAverage) + "円、1年で " + comma(state.yearlyTotal) + "円";
 
     const byDay = {};
-    state.month.forEach((p) => { const d = parts(p.date)[2]; byDay[d] = (byDay[d] || 0) + p.yen; });
+    month.forEach((p) => { const d = parts(p.date)[2]; byDay[d] = (byDay[d] || 0) + p.yen; });
     const max = Math.max(1, ...Object.values(byDay));
     const bars = [];
     const labels = [];
@@ -472,7 +476,7 @@
         bar.classList.add("pay");
         bar.style.height = Math.round(14 + 58 * Math.sqrt(byDay[d] / max)) + "px";
       }
-      if (d < today || (d in byDay && state.month.every((p) => p.paid || parts(p.date)[2] !== d))) bar.classList.add("past");
+      if (d < today || (d in byDay && month.every((p) => p.paid || parts(p.date)[2] !== d))) bar.classList.add("past");
       if (d === today) bar.classList.add("today");
       if (d in byDay) {
         const button = el("button", { type: "button", ariaLabel: d + "日 " + comma(byDay[d]) + "円" }, bar);
@@ -512,7 +516,7 @@
   });
 
   function showDay(day) {
-    const list = state.month.filter((p) => parts(p.date)[2] === day);
+    const list = state.month.filter((p) => isCounted(p) && parts(p.date)[2] === day);
     pickedDay = list.length ? day : 0;
     $("month").querySelectorAll("button").forEach((b) => b.setAttribute("aria-expanded", String(Number(b.dataset.day) === pickedDay)));
     $("day").classList.toggle("open", !!pickedDay);
@@ -599,21 +603,26 @@
     return bell;
   }
 
-  // 左スワイプで支払い済み・解約にする -----------------------------------------
+  // 左スワイプで支払い済み・解約、右スワイプで試算から外す ---------------------
+  // 向きは、左スワイプで出る側（行の右端）を -1、右スワイプで出る側（行の左端）を 1 とする
   const ACT_WIDTH = 90; // ボタン 1 つの幅
   let opened = null; // ボタンが出ている行
   let swallowClick = false; // スワイプの終わりや、ほかの行のボタンをしまうためのタップで編集画面を開かない
   let tapped = null; // ボタンが出たまま押された行。動かさずに離したらしまう
 
-  function setOpen(li, open) {
-    if (open && opened && opened !== li) setOpen(opened, false);
+  function setOpen(li, side) {
+    if (side && opened && opened !== li) setOpen(opened, 0);
     li.classList.remove("dragging");
-    li.classList.toggle("open", open);
-    li.querySelector(".row").style.transform = open ? "translateX(" + -actsWidth(li) + "px)" : "";
-    if (open) opened = li; else if (opened === li) opened = null;
+    li.classList.toggle("open", !!side);
+    li.classList.toggle("at-tail", side < 0);
+    li.classList.toggle("at-lead", side > 0);
+    li.querySelector(".row").style.transform = side ? "translateX(" + side * actsWidth(li, side) + "px)" : "";
+    if (side) opened = li; else if (opened === li) opened = null;
   }
 
-  function actsWidth(li) { return li.querySelector(".acts").childElementCount * ACT_WIDTH; }
+  const sideOf = (li) => (li.classList.contains("at-tail") ? -1 : li.classList.contains("at-lead") ? 1 : 0);
+  const actsOf = (li, side) => li.querySelector(side < 0 ? ".tail" : ".lead");
+  function actsWidth(li, side) { return actsOf(li, side).childElementCount * ACT_WIDTH; }
 
   function addSwipe(li, row, item) {
     const act = (className, label, spoken, run) => {
@@ -621,7 +630,8 @@
       button.addEventListener("click", run);
       return button;
     };
-    const acts = el("span", { className: "acts" });
+    const acts = el("span", { className: "acts tail" });
+    const lead = el("span", { className: "acts lead" });
     if (item.status === "解約済") {
       acts.append(act("", "契約中に戻す", "契約中に戻す", () => markStatus(item, "契約中")));
     } else {
@@ -629,11 +639,11 @@
       if (item.paid) acts.append(act("undo", "未払いに戻す", "未払いに戻す", () => markPaid(item, false)));
       else if (item.nextDate) acts.append(act("", "支払い済み", "支払い済みにする", () => markPaid(item, true)));
       acts.append(act("end", "解約", "解約済みにする", () => markStatus(item, "解約済")));
+      lead.append(isCounted(item) ? act("undo", "試算から外す", "試算から外す", () => markCounted(item, false)) : act("", "試算に戻す", "試算に戻す", () => markCounted(item, true)));
     }
-    acts.addEventListener("focusout", (e) => { if (e.relatedTarget && !acts.contains(e.relatedTarget)) setOpen(li, false); });
+    [acts, lead].forEach((side) => side.addEventListener("focusout", (e) => { if (e.relatedTarget && !side.contains(e.relatedTarget)) setOpen(li, 0); }));
     li.classList.add("swipe");
-    li.append(acts);
-    const width = actsWidth(li);
+    li.append(lead, acts);
 
     let from = null; // 指を置いた位置
     let dragging = false;
@@ -642,7 +652,9 @@
     let speed = 0;
     row.addEventListener("pointerdown", (e) => {
       if (!e.isPrimary || e.button) return;
-      from = { x: e.clientX, y: e.clientY, base: li.classList.contains("open") ? -width : 0 };
+      const side = sideOf(li);
+      // 片側が出ているときは、しまうところで止める。続けて反対側までは出さない
+      from = { x: e.clientX, y: e.clientY, base: side && side * actsWidth(li, side), min: side > 0 ? 0 : -actsWidth(li, -1), max: side < 0 ? 0 : actsWidth(li, 1) };
       dragging = false;
       speed = 0;
       last = { x: e.clientX, t: e.timeStamp };
@@ -663,29 +675,35 @@
       }
       if (e.timeStamp > last.t) speed = (e.clientX - last.x) / (e.timeStamp - last.t);
       last = { x: e.clientX, t: e.timeStamp };
-      x = Math.min(0, from.base + e.clientX - from.x);
-      if (x < -width) x = -width + (x + width) * .2; // 出し切ったあとは重くする
+      x = from.base + e.clientX - from.x;
+      const stop = Math.max(from.min, Math.min(from.max, x));
+      x = stop && stop + (x - stop) * .2; // 出し切ったあとは重くする
       row.style.transform = "translateX(" + x + "px)";
     });
     const end = (e) => {
       if (!from) return;
+      const { min, max } = from;
       from = null;
       if (!dragging) return;
       dragging = false;
       swallowClick = e.type === "pointerup";
       const fast = Math.abs(speed) > .3 && e.timeStamp - last.t < 80;
-      setOpen(li, fast ? speed < 0 : x < -width / 2);
+      if (!fast) setOpen(li, x < min / 2 ? -1 : x > max / 2 ? 1 : 0);
+      else if (speed < 0) setOpen(li, min && x <= 0 ? -1 : 0);
+      else setOpen(li, max && x >= 0 ? 1 : 0);
     };
     row.addEventListener("pointerup", end);
     row.addEventListener("pointercancel", end);
   }
 
-  // キーボードでは、行を選んで「←」で出し、「→」か Esc でしまう
+  // キーボードでは、行を選んで「←」「→」で出し、逆の矢印か Esc でしまう
   document.addEventListener("keydown", (e) => {
     const li = e.target.closest && e.target.closest(".swipe");
     if (!li) return;
-    if (e.key === "ArrowLeft") { setOpen(li, true); li.querySelector(".acts button").focus(); }
-    if (opened === li && (e.key === "ArrowRight" || e.key === "Escape")) { li.querySelector(".detail").focus(); setOpen(li, false); }
+    const side = sideOf(li);
+    const to = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (side && (e.key === "Escape" || to === -side)) { li.querySelector(".detail").focus(); setOpen(li, 0); }
+    if (!side && to && actsWidth(li, to)) { setOpen(li, to); actsOf(li, to).querySelector("button").focus(); }
   });
 
   // ほかの場所に触れたらしまう。そのタップでほかの行の編集画面は開かない
@@ -719,6 +737,26 @@
     write("setPaid", item.id, paid ? due : "");
   }
 
+  // 前の版が端末に残した内容には counted が無い
+  const isCounted = (x) => x.counted !== false;
+  const yearlyOf = (item) => (isCounted(item) ? (item.yen || 0) * (item.cycle === "毎年" ? 1 : 12) : 0);
+
+  function setYearly(total) {
+    state.yearlyTotal = total;
+    state.monthlyAverage = Math.round(total / 12);
+  }
+
+  // 今月の残り・月平均・1 年の合計に入れるかどうか。一覧と前日の通知は変えない
+  function markCounted(old, counted) {
+    const item = state.items.find((x) => x.id === old.id);
+    const was = yearlyOf(item);
+    item.counted = counted;
+    state.month.forEach((p) => { if (p.id === item.id) p.counted = counted; });
+    setYearly(state.yearlyTotal - was + yearlyOf(item));
+    showToast(item.name + (counted ? " を試算に戻しました" : " を試算から外しました"), counted ? null : () => markCounted(item, true));
+    write("setCounted", item.id, counted);
+  }
+
   // before は「元に戻す」のときの、変える前の内容。無ければ次の支払日は表の返事を待って入れる
   function markStatus(old, status, before = null) {
     const item = state.items.find((x) => x.id === old.id);
@@ -726,8 +764,7 @@
     const ended = status === "解約済";
     Object.assign(item, before ? before.item : { status, nextDate: "", daysLeft: null });
     state.month = before ? before.month : ended ? state.month.filter((x) => x.id !== item.id) : state.month;
-    state.yearlyTotal += (ended ? -1 : 1) * (item.yen || 0) * (item.cycle === "毎年" ? 1 : 12);
-    state.monthlyAverage = Math.round(state.yearlyTotal / 12);
+    setYearly(state.yearlyTotal + (ended ? -1 : 1) * yearlyOf(item));
     showToast(item.name + " を" + (ended ? "解約済みに移しました" : "契約中に戻しました"), before ? null : () => markStatus(item, was.item.status, was));
     write("setStatus", item.id, status);
   }
@@ -776,8 +813,11 @@
 
   function priceOf(item) {
     const dollar = item.currency === "ドル" && item.amount !== null ? "$" + item.amount.toFixed(2) : "";
-    if (item.yen === null) return el("span", { className: "price" }, dollar || el("small", { textContent: "金額なし" }));
-    return el("span", { className: "price" }, comma(item.yen), el("small", { textContent: "円" }), dollar ? el("span", { className: "usd", textContent: dollar }) : null);
+    const out = item.status === "契約中" && !isCounted(item);
+    const className = out ? "price out" : "price";
+    const mark = out ? el("small", { className: "usd", textContent: "試算外" }) : null;
+    if (item.yen === null) return el("span", { className }, dollar || el("small", { textContent: "金額なし" }), mark);
+    return el("span", { className }, comma(item.yen), el("small", { textContent: "円" }), dollar ? el("span", { className: "usd", textContent: dollar }) : null, mark);
   }
 
   function termsOf(item) {
@@ -1203,7 +1243,7 @@
       });
       if (last.today.slice(0, 7) !== today.slice(0, 7)) {
         last.daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-        last.month = last.items.filter((x) => x.nextDate.startsWith(today.slice(0, 7))).map((x) => ({ id: x.id, date: x.nextDate, name: x.name, yen: x.yen || 0, paid: false }));
+        last.month = last.items.filter((x) => x.nextDate.startsWith(today.slice(0, 7))).map((x) => ({ id: x.id, date: x.nextDate, name: x.name, yen: x.yen || 0, paid: false, counted: x.counted }));
       }
       last.today = today;
       return last;
