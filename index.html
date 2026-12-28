@@ -344,6 +344,7 @@
   const API = "https://script.google.com/macros/s/AKfycbyXUCKrLpvukAw39ZD5Y4PMXAO8UnZKkg21R4iBshJEL-dSVJZlg6YT4TU6xtLPnyULww/exec"; // 窓口（コード.js の doPost）
   const KEY = "subscription-ledger.key";
   const LAST = "subscription-ledger.last";
+  const OUT = "subscription-ledger.out";
   // 端末の保存場所。使えない設定のブラウザでは覚えないだけにする
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -352,6 +353,9 @@
   };
   let key = store.get(KEY);
   let state = null;
+  let excluded = new Set(); // 試算に入れない契約の ID
+  try { excluded = new Set(JSON.parse(store.get(OUT)) || []); } catch (e) { /* 読めなければ、全部を入れる */ }
+  const isCounted = (x) => !excluded.has(x.id);
   let shown = "契約中";
   let editing = null;
   let candidate = null;
@@ -382,6 +386,8 @@
     key = state = null;
     store.remove(KEY);
     store.remove(LAST);
+    store.remove(OUT);
+    excluded.clear();
     document.querySelectorAll("dialog[open]").forEach(leave);
     ["sheetLink", "openSettings", "tabs", "list", "add", "found", "lineNotice", "loadError", "sum", "chart"].forEach((id) => { $(id).hidden = true; });
     $("list").replaceChildren();
@@ -463,7 +469,8 @@
     const sum = rest.reduce((a, p) => a + p.yen, 0);
     $("sum").disabled = false;
     $("rest").replaceChildren(m + "月の残り", el("b", { textContent: comma(sum) }), "円（" + rest.length + "件）");
-    $("totals").textContent = "月平均 " + comma(state.monthlyAverage) + "円、1年で " + comma(state.yearlyTotal) + "円";
+    const yearly = state.yearlyTotal - state.items.filter((x) => x.status === "契約中" && !isCounted(x)).reduce((a, x) => a + yearlyOf(x), 0);
+    $("totals").textContent = "月平均 " + comma(Math.round(yearly / 12)) + "円、1年で " + comma(yearly) + "円";
 
     const byDay = {};
     month.forEach((p) => { const d = parts(p.date)[2]; byDay[d] = (byDay[d] || 0) + p.yen; });
@@ -737,24 +744,14 @@
     write("setPaid", item.id, paid ? due : "");
   }
 
-  // 前の版が端末に残した内容には counted が無い
-  const isCounted = (x) => x.counted !== false;
-  const yearlyOf = (item) => (isCounted(item) ? (item.yen || 0) * (item.cycle === "毎年" ? 1 : 12) : 0);
+  const yearlyOf = (item) => (item.yen || 0) * (item.cycle === "毎年" ? 1 : 12);
 
-  function setYearly(total) {
-    state.yearlyTotal = total;
-    state.monthlyAverage = Math.round(total / 12);
-  }
-
-  // 今月の残り・月平均・1 年の合計に入れるかどうか。一覧と前日の通知は変えない
-  function markCounted(old, counted) {
-    const item = state.items.find((x) => x.id === old.id);
-    const was = yearlyOf(item);
-    item.counted = counted;
-    state.month.forEach((p) => { if (p.id === item.id) p.counted = counted; });
-    setYearly(state.yearlyTotal - was + yearlyOf(item));
+  // 今月の残り・月平均・1 年の合計に入れない契約の ID。この端末だけが覚え、表には書かない（ユーザー指定）
+  function markCounted(item, counted) {
+    if (counted) excluded.delete(item.id); else excluded.add(item.id);
+    store.set(OUT, JSON.stringify([...excluded]));
     showToast(item.name + (counted ? " を試算に戻しました" : " を試算から外しました"), counted ? null : () => markCounted(item, true));
-    write("setCounted", item.id, counted);
+    renderMoved();
   }
 
   // before は「元に戻す」のときの、変える前の内容。無ければ次の支払日は表の返事を待って入れる
@@ -764,7 +761,7 @@
     const ended = status === "解約済";
     Object.assign(item, before ? before.item : { status, nextDate: "", daysLeft: null });
     state.month = before ? before.month : ended ? state.month.filter((x) => x.id !== item.id) : state.month;
-    setYearly(state.yearlyTotal + (ended ? -1 : 1) * yearlyOf(item));
+    state.yearlyTotal += (ended ? -1 : 1) * yearlyOf(item);
     showToast(item.name + " を" + (ended ? "解約済みに移しました" : "契約中に戻しました"), before ? null : () => markStatus(item, was.item.status, was));
     write("setStatus", item.id, status);
   }
@@ -1243,7 +1240,7 @@
       });
       if (last.today.slice(0, 7) !== today.slice(0, 7)) {
         last.daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-        last.month = last.items.filter((x) => x.nextDate.startsWith(today.slice(0, 7))).map((x) => ({ id: x.id, date: x.nextDate, name: x.name, yen: x.yen || 0, paid: false, counted: x.counted }));
+        last.month = last.items.filter((x) => x.nextDate.startsWith(today.slice(0, 7))).map((x) => ({ id: x.id, date: x.nextDate, name: x.name, yen: x.yen || 0, paid: false }));
       }
       last.today = today;
       return last;
