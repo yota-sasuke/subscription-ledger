@@ -194,9 +194,11 @@
   .done { margin: 0 0 12px; font-size: 14px; }
   .buttons { display: flex; gap: 10px; }
   .buttons .main { flex: 1; }
-  /* 保存と削除は、スクロールしても下に残す */
+  /* 削除と案内は、スクロールしても下に残す */
   .foot { position: sticky; bottom: 0; z-index: 1; margin: 16px -16px 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--paper); }
-  .foot .error { margin-bottom: 10px; }
+  .foot .error, .foot .done { margin-bottom: 8px; }
+  #editor .foot { display: flex; align-items: center; gap: 12px; }
+  .hint { flex: 1; margin: 0; font-size: 13px; line-height: 1.5; color: var(--soft); }
   .under { margin-top: 12px; }
   .under button { width: 100%; }
   [hidden] { display: none !important; }
@@ -265,8 +267,7 @@
     </div>
     <label class="field"><span>メモ</span><textarea name="memo" maxlength="1000"></textarea></label>
     <div class="foot">
-      <p class="error" role="alert" hidden></p>
-      <div class="buttons"><button class="main" type="submit">保存する</button><button class="danger" type="button" id="deleteItem">削除する</button></div>
+      <p class="hint" id="editorHint"></p><button class="danger" type="button" id="deleteItem">削除する</button>
     </div>
   </form>
 </dialog>
@@ -292,7 +293,7 @@
     <div class="foot">
       <p class="done" id="testResult" role="status" hidden></p>
       <p class="error" role="alert" hidden></p>
-      <div class="buttons"><button class="main" type="submit">保存する</button></div>
+      <p class="hint">変えたところは、閉じると自動で保存します。</p>
     </div>
   </form>
 </dialog>
@@ -340,7 +341,7 @@
     key = state = null;
     store.remove(KEY);
     store.remove(LAST);
-    document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+    document.querySelectorAll("dialog[open]").forEach(leave);
     ["sheetLink", "openSettings", "tabs", "list", "add", "found", "lineNotice", "loadError", "rest", "totals", "month", "scale"].forEach((id) => { $(id).hidden = true; });
     $("list").replaceChildren();
     $("gate").hidden = false;
@@ -708,14 +709,29 @@
       el("small", { textContent: weekday(item.nextDate) + (item.daysLeft ? " " + item.daysLeft + "日後" : "") }));
   }
 
+  // 編集・設定の画面を開く、閉じる。ブラウザの close イベントは遅れて届くことがあり、その間に別の契約を開くと
+  // 内容を取り違えるので、閉じたその場で left を送って保存まで進める。
+  function enter(dialog) {
+    dialog.inside = true;
+    dialog.showModal();
+    dialog.scrollTop = 0;
+  }
+
+  function leave(dialog) {
+    if (!dialog.inside) return;
+    dialog.inside = false;
+    if (dialog.open) dialog.close();
+    dialog.dispatchEvent(new Event("left"));
+  }
+
   // 保存などの間はほかのボタンを押せなくし、失敗したら理由をその場に出す。
-  // 画面は途中で閉じてよく、続きは裏で進む。閉じたあと（別の契約を開いたあとも）の結果は、下の知らせに出す。
+  // 画面は途中で閉じてよく、続きは裏で進む。閉じたあとの結果は、下の知らせに出す。
   // work には「まだこの画面が開いているか」を調べる関数を渡す。
-  async function submit(form, button, label, work, late = {}) {
+  async function submit(form, button, label, work) {
     const dialog = form.closest("dialog");
     const error = form.querySelector(".error");
     error.hidden = true;
-    const run = { label: late.name ? late.name + " を" + label : label, buttons: [...form.querySelectorAll("button:not([data-close])")], button, original: button.textContent };
+    const run = { label, buttons: [...form.querySelectorAll("button:not([data-close])")], button, original: button.textContent };
     form.run = run;
     run.buttons.forEach((b) => { b.disabled = true; });
     button.textContent = label;
@@ -728,7 +744,7 @@
         error.textContent = e.message;
         error.hidden = false;
       } else {
-        showToast((late.name ? late.name + ": " : "") + e.message, late.retry, "開き直す", late.retry ? 0 : 10000);
+        showToast(e.message, null, "", 10000);
       }
     } finally {
       if (form.run === run) release(form);
@@ -749,9 +765,9 @@
 
   // 候補から追加するときは、メールから読み取った内容を入れておく
   // draft は、閉じたあとに保存が失敗したとき、入れた内容で開き直すためのもの
+  let editorBase = null; // 開いたときの内容。閉じたときに違っていれば保存する。null なら保存しない
   function openEditor(item, found = null, draft = null) {
-    release(editorForm);
-    editing = item;
+    editing = item && { ...item }; // 「元に戻す」で使うので、開いたときのまま取っておく
     candidate = found;
     const f = editorForm.elements;
     const v = item ? Object.assign({}, item, draft) : Object.assign({ name: "", amount: null, currency: "円", cycle: "毎月", month: null, day: null, status: "契約中", notify: true, payment: "", card: "", startDate: "", memo: "" },
@@ -762,11 +778,11 @@
     fillPayments(v);
     syncMonth();
     syncConverted();
-    editorForm.querySelector(".error").hidden = true;
-    $("deleteItem").hidden = !item;
+    $("editorHint").textContent = item ? "変えたところは、閉じると自動で保存します。" : "閉じると台帳に追加します。";
     resetDelete();
-    $("editor").showModal();
-    $("editor").scrollTop = 0;
+    // 候補からの追加と開き直しは、そのまま閉じても保存する
+    editorBase = found || draft ? "" : JSON.stringify(editorNow());
+    enter($("editor"));
   }
 
   function syncMonth() { $("monthField").hidden = editorForm.elements.cycle.value !== "毎年"; }
@@ -804,42 +820,81 @@
 
   function resetDelete() {
     $("deleteItem").dataset.armed = "";
-    $("deleteItem").textContent = "削除する";
+    $("deleteItem").className = editing ? "danger" : "sub";
+    $("deleteItem").textContent = editing ? "削除する" : "追加しない";
   }
 
-  editorForm.addEventListener("submit", (e) => {
-    e.preventDefault();
+  // 今入っている内容を、表に送る形で返す
+  function editorNow() {
     const f = editorForm.elements;
     trimCard({});
     const item = { id: editing ? editing.id : "", amount: amountText(), notify: f.notify.value === "する", candidateId: candidate ? candidate.id : "" };
-    for (const key of ["name", "currency", "cycle", "month", "day", "status", "startDate", "memo"]) item[key] = f[key].value;
+    for (const name of ["name", "currency", "cycle", "month", "day", "status", "startDate", "memo"]) item[name] = f[name].value;
     const known = f.payment.value.match(/^カード \*(\d{4})$/);
     item.payment = known ? "カード" : f.payment.value;
     item.card = known ? known[1] : f.card.value;
-    const [target, found] = [editing, candidate];
-    submit(editorForm, editorForm.querySelector("[type=submit]"), "保存しています", async (here) => {
-      await send("saveItem", item);
-      if (here()) $("editor").close(); else return item.name + " を保存しました";
-    }, { name: item.name, retry: () => openEditor(target, found, item) });
+    return item;
+  }
+
+  $("editor").addEventListener("left", () => {
+    if (editorBase === null || !key) return;
+    const item = editorNow();
+    const changed = JSON.stringify(item) !== editorBase;
+    editorBase = null;
+    if (changed) saveEdited(item, editing, candidate);
   });
+
+  // 閉じた画面の内容を、裏で表に書く。target は変える前の契約（追加なら null）
+  async function saveEdited(item, target, found, undoing = false) {
+    const name = item.name.trim() || "契約";
+    const row = target && state.items.find((x) => x.id === target.id);
+    if (row) {
+      // 計算の要らない項目は、返事を待たずに一覧へ出す
+      Object.assign(row, { name: item.name.trim() || row.name, payment: item.payment, card: item.card, notify: item.notify, memo: item.memo });
+      renderList();
+    }
+    showToast(name + (target ? " を保存しています" : " を追加しています"), null, "", 0);
+    try {
+      await send("saveItem", item);
+      showToast(name + (undoing ? " を元に戻しました" : target ? " を保存しました" : " を追加しました"), target && !undoing ? () => saveEdited({ ...target }, target, null, true) : null);
+    } catch (e) {
+      if (!key) return;
+      showToast(name + ": " + e.message, () => openEditor(target, found, item), "開き直す", 0);
+      if (target && !waiting) load();
+    }
+  }
+
+  async function deleteEdited(target) {
+    state.items = state.items.filter((x) => x.id !== target.id);
+    renderList();
+    showToast(target.name + " を削除しています", null, "", 0);
+    try {
+      await send("deleteItem", target.id);
+      showToast(target.name + " を削除しました");
+    } catch (e) {
+      if (!key) return;
+      showToast(target.name + ": " + e.message, null, "", 10000);
+      if (!waiting) load();
+    }
+  }
+
+  editorForm.addEventListener("submit", (e) => { e.preventDefault(); leave($("editor")); });
 
   $("deleteItem").addEventListener("click", () => {
     const button = $("deleteItem");
-    if (!button.dataset.armed) {
+    if (editing && !button.dataset.armed) {
       button.dataset.armed = "1";
       button.textContent = "もう一度押すと削除";
       return;
     }
-    resetDelete();
-    const target = editing;
-    submit(editorForm, button, "削除しています", async (here) => {
-      await send("deleteItem", target.id);
-      if (here()) $("editor").close(); else return target.name + " を削除しました";
-    }, { name: target.name });
+    editorBase = null;
+    leave($("editor"));
+    if (editing) deleteEdited(editing);
   });
 
   // 設定 -------------------------------------------------------------------
   const settingsForm = $("settingsForm");
+  let settingsBase = null; // 開いたとき・保存したときの内容。閉じたときに違っていれば保存する
 
   function fillSettings() {
     const s = state.settings;
@@ -855,6 +910,12 @@
     $("userHelp").textContent = s.userIdSet ? saved : "LINE Developers の「チャネル基本設定」にある、U で始まる 33 文字です。";
     $("mailHelp").textContent = "空欄なら " + s.defaultMail + " に送ります。";
     $("lastResult").textContent = s.lastResult ? "前回の動作: " + s.lastResult : "毎日の確認はまだ動いていません。";
+    settingsBase = JSON.stringify(settingsNow());
+  }
+
+  function settingsNow() {
+    const f = settingsForm.elements;
+    return { notifyHour: f.notifyHour.value, lineToken: f.lineToken.value, lineUserId: f.lineUserId.value, mailTo: f.mailTo.value, mailScan: f.mailScan.checked };
   }
 
   function renderAccounts() {
@@ -901,39 +962,51 @@
   $("addAccount").addEventListener("click", addAccount);
   $("newAccount").addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.isComposing) return;
-    e.preventDefault(); // 設定の保存にしない
+    e.preventDefault(); // 設定を閉じない
     addAccount();
   });
 
-  function openSettings() {
+  // draft は、保存が失敗したときに、入れた内容で開き直すためのもの
+  function openSettings(draft = null) {
     release(settingsForm);
     fillSettings();
+    if (draft) {
+      const { mailScan, ...values } = draft;
+      for (const name in values) settingsForm.elements[name].value = values[name];
+      settingsForm.elements.mailScan.checked = mailScan;
+    }
     settingsForm.querySelector(".error").hidden = true;
     $("testResult").hidden = true;
     $("newAccount").value = "";
     showAccountResult("");
-    $("settings").showModal();
-    $("settings").scrollTop = 0;
+    enter($("settings"));
   }
 
-  async function saveSettings(here) {
-    const f = settingsForm.elements;
-    await send("saveSettings", { notifyHour: f.notifyHour.value, lineToken: f.lineToken.value, lineUserId: f.lineUserId.value, mailTo: f.mailTo.value, mailScan: f.mailScan.checked });
-    if (here()) fillSettings();
-  }
+  settingsForm.addEventListener("submit", (e) => { e.preventDefault(); leave($("settings")); });
 
-  settingsForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    submit(settingsForm, settingsForm.querySelector("[type=submit]"), "保存しています", async (here) => {
-      await saveSettings(here);
-      if (here()) $("settings").close(); else return "設定を保存しました";
-    });
+  $("settings").addEventListener("left", async () => {
+    const now = settingsNow();
+    if (!key || JSON.stringify(now) === settingsBase) return;
+    settingsBase = JSON.stringify(now);
+    showToast("設定を保存しています", null, "", 0);
+    try {
+      await send("saveSettings", now);
+      showToast("設定を保存しました");
+    } catch (e) {
+      if (key) showToast("設定: " + e.message, () => openSettings(now), "開き直す", 0);
+    }
   });
 
   $("sendTest").addEventListener("click", () => {
     $("testResult").hidden = true;
     submit(settingsForm, $("sendTest"), "送っています", async (here) => {
-      await saveSettings(here); // 貼り付けた直後に試せるように、先に保存する
+      // 貼り付けた直後に試せるように、変えたところを先に保存する
+      const [before, now] = [settingsBase, settingsNow()];
+      if (JSON.stringify(now) !== before) {
+        settingsBase = JSON.stringify(now); // 途中で閉じても、もう一度は保存しない
+        try { await send("saveSettings", now); } catch (e) { settingsBase = before; throw e; }
+        if (here()) fillSettings();
+      }
       const text = await call("sendTest");
       if (!here()) return text;
       $("testResult").textContent = text;
@@ -970,18 +1043,20 @@
   editorForm.elements.amount.addEventListener("input", syncConverted);
   document.querySelectorAll("dialog").forEach((d) => {
     const close = d.querySelector("[data-close]");
-    close.addEventListener("click", () => d.close());
+    close.addEventListener("click", () => leave(d));
+    d.addEventListener("cancel", (e) => { e.preventDefault(); leave(d); }); // Esc キー
+    d.addEventListener("close", () => { if (!d.open) leave(d); }); // ブラウザが閉じたとき
     // 外側を押したら閉じる。中で文字を選んで外で離しただけのときは閉じない。
     let pressedOutside = false;
     d.addEventListener("pointerdown", (e) => { pressedOutside = e.target === d; });
-    d.addEventListener("click", (e) => { if (e.target === d && pressedOutside) d.close(); });
+    d.addEventListener("click", (e) => { if (e.target === d && pressedOutside) leave(d); });
     // 保存の途中で閉じたら、裏で続いていることを知らせる
-    d.addEventListener("close", () => { const run = d.querySelector("form").run; if (run) showToast(run.label, null, "", 0); });
+    d.addEventListener("left", () => { const run = d.querySelector("form").run; if (run) showToast(run.label, null, "", 0); });
   });
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => { shown = b.dataset.status; renderList(); }));
   $("addItem").addEventListener("click", () => openEditor(null));
-  $("openSettings").addEventListener("click", openSettings);
-  $("lineSetup").addEventListener("click", openSettings);
+  $("openSettings").addEventListener("click", () => openSettings());
+  $("lineSetup").addEventListener("click", () => openSettings());
   $("reload").addEventListener("click", load);
 
   async function load() {
