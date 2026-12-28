@@ -71,6 +71,22 @@
   .month i.pay { background: #a9dcd1; }
   .month i.past { opacity: .42; }
   .month i.today { box-shadow: 0 4px 0 -1px #fff; }
+  .month button { align-self: stretch; display: flex; align-items: flex-end; min-width: 0; padding: 0; border: 0; border-radius: 2px; background: none; }
+  .month button i { flex: 1; }
+  .month button[aria-expanded="true"] i { background: #fff; opacity: 1; }
+  .month button:focus-visible { outline-color: #fff; }
+  .month:has(button) { cursor: pointer; }
+  /* 押した日の内訳 */
+  .day { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .28s cubic-bezier(.32, .72, 0, 1), visibility 0s .28s; }
+  .day.open { grid-template-rows: 1fr; visibility: visible; transition-delay: 0s; }
+  .day > div { min-height: 0; overflow: hidden; }
+  .day dl { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, .2); font-size: 14px; }
+  .day dl div { display: flex; align-items: baseline; gap: 12px; padding: 3px 0; }
+  .day dt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .day dt small { margin-left: 8px; font-size: 12px; opacity: .75; }
+  .day dd { margin: 0; white-space: nowrap; }
+  .day dd b, .day .sum dt b { font: 700 17px/1.4 var(--num); font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) { .day { transition: none; } }
   .scale { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; margin-top: 6px; font: 11px/1.4 var(--num); opacity: .8; }
   .scale span { width: 0; overflow: visible; white-space: nowrap; justify-self: center; display: flex; justify-content: center; }
 
@@ -107,9 +123,18 @@
   .list { list-style: none; margin: 0; padding: 0; border-radius: 12px; overflow: hidden; background: var(--sheet); }
   .list li { position: relative; isolation: isolate; overflow: hidden; background: var(--sheet); }
   .list li + li { border-top: 1px solid var(--line); }
-  .row { position: relative; isolation: isolate; width: 100%; display: grid; grid-template-columns: 66px 1fr auto; gap: 12px; align-items: center; min-height: 68px; padding: 10px 14px; border: 0; background: var(--sheet); text-align: left; }
-  .row:active { background: var(--paper); }
-  .row:focus-visible { outline-offset: -3px; }
+  .row { position: relative; display: flex; background: var(--sheet); }
+  .detail { position: relative; isolation: isolate; flex: 1; min-width: 0; display: grid; grid-template-columns: 66px 1fr auto; gap: 12px; align-items: center; min-height: 68px; padding: 10px 14px; border: 0; background: none; text-align: left; }
+  .detail:active { background: var(--paper); }
+  .detail:not(:last-child) { padding-right: 2px; }
+  /* 前日の通知の切り替え。押せる広さは行の高さいっぱい */
+  .bell { flex: none; display: grid; place-items: center end; width: 44px; padding: 0 14px 0 0; border: 0; background: none; color: var(--bar); }
+  .bell svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .bell .cut { stroke: var(--sheet); stroke-width: 5; }
+  .bell[aria-pressed="false"] { color: var(--soft); }
+  .bell[aria-pressed="true"] .off { display: none; }
+  .bell:active svg { transform: scale(.86); }
+  .detail:focus-visible, .bell:focus-visible { outline-offset: -3px; }
   /* 左へスワイプすると、右端に「支払い済み」「解約」が出る */
   .swipe .row { z-index: 1; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .28s cubic-bezier(.32, .72, 0, 1); }
   .swipe.dragging .row { transition: none; }
@@ -216,8 +241,9 @@
     </div>
     <p class="rest" id="rest">読み込んでいます</p>
     <p class="totals" id="totals"></p>
-    <div class="month" id="month" role="img" aria-label="今月の支払い"></div>
+    <div class="month" id="month" role="group" aria-label="今月の支払い"></div>
     <div class="scale" id="scale" aria-hidden="true"></div>
+    <div class="day" id="day"><div></div></div>
   </div>
 </header>
 
@@ -345,6 +371,9 @@
     document.querySelectorAll("dialog[open]").forEach(leave);
     ["sheetLink", "openSettings", "tabs", "list", "add", "found", "lineNotice", "loadError", "rest", "totals", "month", "scale"].forEach((id) => { $(id).hidden = true; });
     $("list").replaceChildren();
+    $("day").classList.remove("open");
+    $("day").firstElementChild.replaceChildren();
+    pickedDay = 0;
     $("gate").hidden = false;
   }
 
@@ -432,14 +461,47 @@
       }
       if (d < today || (d in byDay && state.month.every((p) => p.paid || parts(p.date)[2] !== d))) bar.classList.add("past");
       if (d === today) bar.classList.add("today");
-      bars.push(bar);
+      if (d in byDay) {
+        const button = el("button", { type: "button", ariaLabel: d + "日 " + comma(byDay[d]) + "円" }, bar);
+        button.dataset.day = d;
+        button.setAttribute("aria-controls", "day");
+        bars.push(button);
+      } else bars.push(bar);
       const near = Math.abs(d - today) <= 2;
       const text = d === today ? "今日" : !near && [1, 10, 20, state.daysInMonth].includes(d) ? d : "";
       labels.push(el("span", { textContent: text }));
     }
     $("month").replaceChildren(...bars);
-    $("month").setAttribute("aria-label", "今月の支払い: " + state.month.map((p) => parts(p.date)[2] + "日 " + p.name + " " + comma(p.yen) + "円" + (p.paid ? "（支払い済み）" : "")).join("、"));
     $("scale").replaceChildren(...labels);
+    showDay(pickedDay);
+  }
+
+  // 棒を押すと、その日の内訳を下に広げる。もう一度押すとしまう
+  let pickedDay = 0;
+  const NEAR = 24; // 棒は細いので、指がこの幅だけずれても一番近い棒を選ぶ
+  $("month").addEventListener("click", (e) => {
+    let hit = e.target.closest("button");
+    if (e.detail) { // キーボードで押したときは、選んでいる棒のまま
+      const off = (b) => { const r = b.getBoundingClientRect(); return Math.abs(e.clientX - r.left - r.width / 2); };
+      hit = [...$("month").querySelectorAll("button")].sort((a, b) => off(a) - off(b))[0];
+      if (!hit || off(hit) > NEAR) return;
+    }
+    if (!hit) return;
+    const day = Number(hit.dataset.day);
+    showDay(day === pickedDay ? 0 : day);
+  });
+
+  function showDay(day) {
+    const list = state.month.filter((p) => parts(p.date)[2] === day);
+    pickedDay = list.length ? day : 0;
+    $("month").querySelectorAll("button").forEach((b) => b.setAttribute("aria-expanded", String(Number(b.dataset.day) === pickedDay)));
+    $("day").classList.toggle("open", !!pickedDay);
+    if (!pickedDay) return; // しまう動きの間は、中身を残す
+    const [, m] = parts(list[0].date);
+    const line = (className, name, yen) => el("div", { className }, el("dt", {}, ...name), el("dd", {}, ...(yen ? [el("b", { textContent: comma(yen) }), "円"] : ["金額なし"])));
+    $("day").firstElementChild.replaceChildren(el("dl", {},
+      line("sum", [el("b", { textContent: m + "/" + day }), " " + weekday(list[0].date)], list.reduce((a, p) => a + p.yen, 0)),
+      ...list.map((p) => line("", [p.name, p.paid ? el("small", { textContent: "支払い済み" }) : null], p.yen))));
   }
 
   function renderFound() {
@@ -475,19 +537,46 @@
   }
 
   function rowOf(item) {
-    const row = el("button", { type: "button", className: "row" },
+    const detail = el("button", { type: "button", className: "detail" },
       whenOf(item),
       el("span", { className: "name" }, el("span", { className: "title" }, el("span", { textContent: item.name })), el("small", { textContent: termsOf(item) }), el("small", { textContent: item.memo })),
       priceOf(item));
+    const row = el("div", { className: "row" }, detail, item.status === "契約中" ? bellOf(item) : null);
     const li = el("li", {}, row);
     li.dataset.id = item.id;
     addSwipe(li, row, item);
-    row.addEventListener("click", () => {
-      if (tapped === li) { tapped = null; setOpen(li, false); return; }
-      if (swallowClick) { swallowClick = false; return; }
-      openEditor(item);
-    });
+    // スワイプの続きのタップは、編集にもベルにも渡さない
+    row.addEventListener("click", (e) => {
+      if (tapped !== li && !swallowClick) return;
+      e.stopPropagation();
+      if (tapped === li) setOpen(li, false);
+      tapped = null;
+      swallowClick = false;
+    }, true);
+    // 描き直さずに state だけ新しくなることがあるので、押した時点の内容を引き直す
+    detail.addEventListener("click", () => openEditor(state.items.find((x) => x.id === item.id)));
     return li;
+  }
+
+  const BELL = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 5 2.2 6.5 2.2 6.5H3.8S6 15 6 10Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/><g class="off"><path class="cut" d="M4 3.5l16 17"/><path d="M4 3.5l16 17"/></g></svg>';
+
+  function bellOf(item) {
+    const bell = el("button", { type: "button", className: "bell", ariaLabel: item.name + " の前日の通知", innerHTML: BELL });
+    bell.setAttribute("aria-pressed", String(item.notify));
+    bell.addEventListener("click", async () => {
+      const now = state.items.find((x) => x.id === item.id);
+      now.notify = !now.notify;
+      bell.setAttribute("aria-pressed", String(now.notify));
+      showToast(now.name + " の前日の通知を" + (now.notify ? "オン" : "オフ") + "にしました");
+      try {
+        await send("setNotify", now.id, now.notify);
+      } catch (e) {
+        if (!key) return;
+        showToast(now.name + " の通知を変えられませんでした。" + e.message);
+        if (!waiting) load();
+      }
+    });
+    return bell;
   }
 
   // 左スワイプで支払い済み・解約にする -----------------------------------------
@@ -576,7 +665,7 @@
     const li = e.target.closest && e.target.closest(".swipe");
     if (!li) return;
     if (e.key === "ArrowLeft") { setOpen(li, true); li.querySelector(".acts button").focus(); }
-    if (opened === li && (e.key === "ArrowRight" || e.key === "Escape")) { li.querySelector(".row").focus(); setOpen(li, false); }
+    if (opened === li && (e.key === "ArrowRight" || e.key === "Escape")) { li.querySelector(".detail").focus(); setOpen(li, false); }
   });
 
   // ほかの場所に触れたらしまう。そのタップでほかの行の編集画面は開かない
@@ -666,7 +755,7 @@
   }
 
   function termsOf(item) {
-    return [paymentOf(item), item.cycle === "毎年" ? "年払い" : "月払い", item.status !== "契約中" ? "" : item.notify ? "通知あり" : "通知なし"].filter(Boolean).join(" / ");
+    return [paymentOf(item), item.cycle === "毎年" ? "年払" : "月払"].filter(Boolean).join(" / ");
   }
 
   // 先頭で 2.5 秒止まり、1 秒に 40px で流し、端で 1 秒止まって先頭へ戻る（AE Panel Suite の js/status-marquee.js より先頭の待ちを長くした）
