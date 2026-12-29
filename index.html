@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="d0721fa95ec2">
+<meta name="version" content="33650d357267">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -64,7 +64,8 @@
   /* 表紙: 今月の引き落とし */
   .cover { background: var(--deep); color: var(--on-deep); }
   .cover-in { max-width: 640px; margin: 0 auto; padding: calc(14px + env(safe-area-inset-top)) 16px 18px; }
-  .top { display: flex; align-items: center; gap: 8px; }
+  /* iPhone のホーム画面のアプリは、時計の下 36px ほどまで画面をぼかす。題とボタンだけをその下へずらし、金額の位置は変えない */
+  .top { --drop: min(23px, env(safe-area-inset-top)); position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; margin: var(--drop) 0 calc(0px - var(--drop)); }
   /* 下に引っ張ると開く余白。輪は引いた分だけ描かれ、更新している間は回る */
   .pull { display: flex; align-items: center; justify-content: center; height: 0; overflow: hidden; transition: height .28s cubic-bezier(.32, .72, 0, 1); }
   .pull.held { transition: none; }
