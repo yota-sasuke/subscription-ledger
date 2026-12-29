@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="1bbd93605795">
+<meta name="version" content="d0721fa95ec2">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -334,6 +334,7 @@
     </form>
   </section>
   <div class="notice" id="loadError" hidden><p></p><button class="sub" type="button" id="reload">読み込み直す</button></div>
+  <div class="notice" id="stopNotice" role="alert" hidden><p><b>毎日の通知が止まっています。</b>PC で表を開き、メニューの「サブスク」→「LINE に試しに送る」を選んでください。</p></div>
   <div class="notice" id="lineNotice" hidden><p>LINE がまだつながっていません。今はメールで届きます。</p><button class="sub" type="button" id="lineSetup">LINE をつなぐ</button></div>
   <section class="found" id="found" aria-labelledby="foundTitle" hidden><h2 id="foundTitle">支払いメールのお知らせ</h2><div id="foundList"></div><p class="error" role="alert" hidden></p></section>
   <div class="tabs" id="tabs" hidden>
@@ -398,7 +399,7 @@
       <ul id="deviceList"></ul>
       <button class="sub wide" type="button" id="addDevice">この端末で受け取る</button>
       <button class="sub wide" type="button" id="pushTest">アプリに試しに送る</button>
-      <label class="check" id="appOnlyLine"><input type="checkbox" id="appOnly"><span>LINE には送らない（アプリに送れなかったときだけ LINE に送る）</span></label>
+      <label class="check" id="appOnlyLine"><input type="checkbox" id="appOnly"><span>LINE には送らない（アプリに送れない端末があるときだけ LINE にも送る）</span></label>
       <small id="pushHelp"></small>
       <p id="pushResult" role="status" hidden></p>
     </section>
@@ -480,7 +481,7 @@
     store.remove(LOG);
     excluded.clear();
     document.querySelectorAll("dialog[open]").forEach(leave);
-    ["sheetLink", "openSettings", "tabs", "listView", "logView", "add", "found", "lineNotice", "loadError", "sum", "chart"].forEach((id) => { $(id).hidden = true; });
+    ["sheetLink", "openSettings", "tabs", "listView", "logView", "add", "found", "stopNotice", "lineNotice", "loadError", "sum", "chart"].forEach((id) => { $(id).hidden = true; });
     ["list", "ended", "logView"].forEach((id) => { $(id).replaceChildren(); });
     openChart(false);
     $("day").classList.remove("open");
@@ -547,6 +548,7 @@
 
   function render() {
     renderCover();
+    $("stopNotice").hidden = !state.stopped;
     $("lineNotice").hidden = state.settings.tokenSet && state.settings.userIdSet;
     $("sheetLink").href = state.sheetUrl;
     ["sheetLink", "openSettings", "tabs"].forEach((id) => { $(id).hidden = false; });
