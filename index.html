@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="4184d2798f90">
+<meta name="version" content="1bbd93605795">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -282,7 +282,7 @@
   .field small { display: block; margin-top: 4px; font-size: 12px; color: var(--soft); }
   .pair { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
   .pair .field { min-width: 0; }
-  .money { grid-auto-flow: row; grid-template-columns: 1.5fr 1fr 1fr; }
+  .money { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr) 78px 114px; }
   .converted { margin: -8px 0 14px; font-size: 13px; color: var(--soft); }
   .error { margin: 0 0 12px; color: var(--seal); font-size: 14px; font-weight: 600; }
   .done { margin: 0 0 12px; font-size: 14px; }
@@ -357,12 +357,12 @@
     <div class="pair money">
       <label class="field"><span>金額</span><input name="amount" inputmode="decimal" autocomplete="off"></label>
       <label class="field"><span>通貨</span><select name="currency"><option>円</option><option>ドル</option></select></label>
-      <label class="field"><span>周期</span><select name="cycle"><option>毎月</option><option>毎年</option></select></label>
+      <label class="field"><span>周期</span><select name="cycle"><option>毎月</option><option>毎年</option><option>30日ごと</option></select></label>
     </div>
     <p class="converted" id="converted" aria-live="polite" hidden></p>
     <div class="pair">
       <label class="field" id="monthField"><span>支払月</span><select name="month"></select></label>
-      <label class="field"><span>支払日</span><select name="day"></select></label>
+      <label class="field" id="dayField"><span>支払日</span><select name="day"></select></label>
       <label class="field"><span>前日の通知</span><select name="notify"><option>する</option><option>しない</option></select></label>
     </div>
     <div class="pair">
@@ -371,7 +371,7 @@
     </div>
     <div class="pair">
       <label class="field"><span>ステータス</span><select name="status"><option>契約中</option><option>解約済</option></select></label>
-      <label class="field"><span>開始日</span><input name="startDate" type="date"></label>
+      <label class="field" id="startField"><span>開始日</span><input name="startDate" type="date"></label>
     </div>
     <label class="field"><span>メモ</span><textarea name="memo" maxlength="1000"></textarea></label>
     <div class="foot">
@@ -1095,7 +1095,10 @@
 
   const daysFrom = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
 
+  const addDays = (ymd, n) => new Date(Date.parse(ymd + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+
   function dueAfter(item) {
+    if (item.cycle === "30日ごと") return addDays(item.nextDate, 30);
     let [y, m] = parts(item.nextDate);
     if (item.cycle === "毎年") y++; else if (++m > 12) { m = 1; y++; }
     const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -1114,7 +1117,7 @@
     write("setPaid", item.id, paid ? due : "");
   }
 
-  const yearlyOf = (item) => (item.yen || 0) * (item.cycle === "毎年" ? 1 : 12);
+  const yearlyOf = (item) => item.cycle === "30日ごと" ? Math.round((item.yen || 0) * 365 / 30) : (item.yen || 0) * (item.cycle === "毎年" ? 1 : 12);
 
   // 今月の残り・月平均・1 年の合計に入れない契約の ID。この端末だけが覚え、表には書かない（ユーザー指定）
   function markCounted(item, counted) {
@@ -1206,7 +1209,7 @@
   }
 
   function termsOf(item) {
-    return [paymentOf(item), item.cycle === "毎年" ? "年払" : "月払"].filter(Boolean).join(" / ");
+    return [paymentOf(item), { "毎年": "年払", "30日ごと": "30日ごと" }[item.cycle] || "月払"].filter(Boolean).join(" / ");
   }
 
   // 先頭で 2.5 秒止まり、1 秒に 40px で流し、端で 1 秒止まって先頭へ戻る（AE Panel Suite の js/status-marquee.js より先頭の待ちを長くした）
@@ -1235,7 +1238,7 @@
   }
 
   function whenOf(item) {
-    if (item.status === "解約済") return el("span", { className: "when" }, el("small", { textContent: item.day ? (item.cycle === "毎年" ? item.month + "月" : "毎月") + item.day + "日" : "" }));
+    if (item.status === "解約済") return el("span", { className: "when" }, el("small", { textContent: item.cycle === "30日ごと" ? "30日ごと" : item.day ? (item.cycle === "毎年" ? item.month + "月" : "毎月") + item.day + "日" : "" }));
     if (item.issue) return el("span", { className: "missing", textContent: item.issue });
     if (!item.nextDate) return el("span", { className: "when" });
     const [, m, d] = parts(item.nextDate);
@@ -1312,7 +1315,7 @@
     for (const key of ["name", "amount", "currency", "cycle", "month", "day", "status", "startDate", "memo"]) f[key].value = v[key] === null ? "" : v[key];
     f.notify.value = v.notify ? "する" : "しない";
     fillPayments(v);
-    syncMonth();
+    syncCycle();
     syncConverted();
     resetDelete();
     // 候補からの追加と開き直しは、そのまま閉じても保存する
@@ -1320,7 +1323,14 @@
     enter($("editor"));
   }
 
-  function syncMonth() { $("monthField").hidden = editorForm.elements.cycle.value !== "毎年"; }
+  // 周期に合わせて、使う欄だけを出す。30日ごとは「開始日」の欄に、数え始めにする支払いの日を入れる
+  function syncCycle() {
+    const cycle = editorForm.elements.cycle.value, every30 = cycle === "30日ごと";
+    $("monthField").hidden = cycle !== "毎年";
+    $("dayField").hidden = every30;
+    if (every30) $("dayField").after($("startField")); else editorForm.elements.status.closest(".field").after($("startField"));
+    $("startField").firstElementChild.textContent = every30 ? "前に払った日" : "開始日";
+  }
 
   // 一度入れたカードは「カード *1234」として選べる。新しいカードは「カード（下4桁を入れる）」から足す
   function fillPayments(item) {
@@ -1711,7 +1721,11 @@
 
   let listWidth = 0;
   new ResizeObserver(([entry]) => { if (entry.contentRect.width !== listWidth) { listWidth = entry.contentRect.width; flowTitles(); } }).observe($("list"));
-  editorForm.elements.cycle.addEventListener("change", syncMonth);
+  editorForm.elements.cycle.addEventListener("change", () => {
+    const f = editorForm.elements;
+    if (f.cycle.value === "30日ごと" && !f.startDate.value && editing && editing.nextDate) f.startDate.value = editing.nextDate;
+    syncCycle();
+  });
   ["input", "change", "compositionend"].forEach((type) => editorForm.elements.card.addEventListener(type, trimCard));
   editorForm.elements.payment.addEventListener("change", () => { syncCard(); if (!$("cardField").hidden) editorForm.elements.card.focus(); });
   editorForm.elements.currency.addEventListener("change", syncConverted);
