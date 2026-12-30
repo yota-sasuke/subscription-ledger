@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="ceb0e5fb7fe2">
+<meta name="version" content="12cda1710666">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -283,6 +283,8 @@
   .field small { display: block; margin-top: 4px; font-size: 12px; color: var(--soft); }
   .pair { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
   .pair .field { min-width: 0; }
+  .leave { display: flex; align-items: center; justify-content: center; margin-bottom: 14px; border-radius: 10px; text-decoration: none; }
+  .leave[hidden] { display: none; }
   .outcome { align-self: end; margin: 0 0 14px; min-height: 48px; display: flex; align-items: center; font-size: 14px; color: var(--soft); }
   .money { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr) 78px 114px; }
   .converted { margin: -8px 0 14px; font-size: 13px; color: var(--soft); }
@@ -380,6 +382,7 @@
       <label class="field"><span>解約日</span><input name="endDate" type="date"></label>
       <p class="outcome" id="endOutcome" aria-live="polite"></p>
     </div>
+    <a class="sub leave" id="cancelLink" target="_blank" rel="noopener noreferrer" hidden>解約ページを開く</a>
     <label class="field"><span>メモ</span><textarea name="memo" maxlength="1000"></textarea></label>
     <div class="foot">
       <button class="danger" type="button" id="deleteItem">削除する</button>
@@ -1354,6 +1357,7 @@
     syncCycle();
     syncConverted();
     syncEnd();
+    syncCancel();
     resetDelete();
     // 候補からの追加と開き直しは、そのまま閉じても保存する
     editorBase = found || draft ? "" : JSON.stringify(editorNow());
@@ -1367,6 +1371,35 @@
     $("dayField").hidden = every30;
     if (every30) $("dayField").after($("startField")); else editorForm.elements.status.closest(".field").after($("startField"));
     $("startField").firstElementChild.textContent = every30 ? "前に払った日" : "開始日";
+  }
+
+  // 解約ページ。サービスのトップではなく、その画面で解約できるところだけを載せる（2026-12-31 に公式の案内と実物で確かめた）
+  const APPLE_PAGE = "https://apps.apple.com/account/subscriptions"; // iPhone では「サブスクリプション」の画面が開く
+  const CANCEL_PAGES = [
+    [/icloud/, APPLE_PAGE],
+    [/youtube/, "https://www.youtube.com/paid_memberships?noapp=1"], // noapp が無いと、解約できない YouTube アプリが開く
+    [/google (one|drive)/, "https://one.google.com/settings"],
+    [/spotify/, "https://www.spotify.com/account/subscription/manage/"],
+    [/amazon ?(prime|プライム)/, "https://www.amazon.co.jp/mc/pipelines/cancellation"],
+    [/splice/, "https://splice.com/profile/plans"],
+    [/claude/, "https://claude.ai/settings/billing"],
+    [/grok/, "https://grok.com/?_s=billing"],
+    [/hulu/, "https://id.hulu.jp/account/cancel"],
+    [/disney|ディズニー/, "https://www.disneyplus.com/account/cancel-subscription"],
+    [/nintendo switch online/, "https://ec.nintendo.com/my/membership"],
+  ];
+  // ストアなどを通した契約は、サービス側では解約できない
+  function cancelPage(name, payment) {
+    if (payment === "App Store") return APPLE_PAGE;
+    if (payment === "Google Play") return "https://play.google.com/store/account/subscriptions";
+    if (payment === "キャリア決済") return "";
+    const key = name.normalize("NFKC").toLowerCase();
+    return (CANCEL_PAGES.find(([words]) => words.test(key)) || [])[1] || "";
+  }
+  function syncCancel() {
+    const f = editorForm.elements, page = f.status.value === "契約中" ? cancelPage(f.name.value, f.payment.value) : "";
+    $("cancelLink").hidden = !page;
+    if (page) $("cancelLink").href = page; else $("cancelLink").removeAttribute("href");
   }
 
   // 解約日までに残っている最後の支払い。入れた日付で支払いがどうなるかを、その場で見せる
@@ -1805,7 +1838,7 @@
     const f = editorForm.elements;
     if (f.endDate.value && f.endDate.value <= state.today !== (f.status.value === "解約済")) f.endDate.value = "";
   });
-  ["input", "change"].forEach((type) => editorForm.addEventListener(type, syncEnd));
+  ["input", "change"].forEach((type) => editorForm.addEventListener(type, () => { syncEnd(); syncCancel(); }));
   ["input", "change", "compositionend"].forEach((type) => editorForm.elements.card.addEventListener(type, trimCard));
   editorForm.elements.payment.addEventListener("change", () => { syncCard(); if (!$("cardField").hidden) editorForm.elements.card.focus(); });
   editorForm.elements.currency.addEventListener("change", syncConverted);
