@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="d187ff09b3de">
+<meta name="version" content="54c750f68c75">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -270,9 +270,9 @@
   dialog form { padding: 0 16px; }
   .dialog-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; margin: 0 -16px 4px; padding: 10px 8px 8px 16px; background: var(--paper); }
   .dialog-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 18px; line-height: 1.4; overflow-wrap: anywhere; }
-  .close { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--soft); }
-  .close:active { background: var(--line); }
-  @media (hover: hover) { .close:hover { background: var(--line); color: var(--ink); } }
+  .close { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--soft); }
+  .close:active, .close:focus-visible { outline: none; color: var(--ink); }
+  @media (hover: hover) { .close:hover { color: var(--ink); } }
   .field { display: block; margin-bottom: 14px; }
   .field > span { display: block; margin-bottom: 4px; font-size: 13px; color: var(--soft); }
   .field input, .field select, .field textarea { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sheet); }
@@ -283,6 +283,7 @@
   .field small { display: block; margin-top: 4px; font-size: 12px; color: var(--soft); }
   .pair { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
   .pair .field { min-width: 0; }
+  .outcome { align-self: end; margin: 0 0 14px; min-height: 48px; display: flex; align-items: center; font-size: 14px; color: var(--soft); }
   .money { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr) 78px 114px; }
   .converted { margin: -8px 0 14px; font-size: 13px; color: var(--soft); }
   .error { margin: 0 0 12px; color: var(--seal); font-size: 14px; font-weight: 600; }
@@ -374,6 +375,10 @@
     <div class="pair">
       <label class="field"><span>ステータス</span><select name="status"><option>契約中</option><option>解約済</option></select></label>
       <label class="field" id="startField"><span>開始日</span><input name="startDate" type="date"></label>
+    </div>
+    <div class="pair">
+      <label class="field"><span>解約日</span><input name="endDate" type="date"></label>
+      <p class="outcome" id="endOutcome" aria-live="polite"></p>
     </div>
     <label class="field"><span>メモ</span><textarea name="memo" maxlength="1000"></textarea></label>
     <div class="foot">
@@ -665,7 +670,7 @@
 
   // ways は、最初に選んだときと、もう一度選んで逆にしたときの並び。last が真のものは、逆にしても最後に出す
   const ORDERS = {
-    "支払日順": { ways: ["近い順", "遠い順"], by: (a, b) => a.nextDate.localeCompare(b.nextDate) },
+    "支払日順": { ways: ["近い順", "遠い順"], by: (a, b) => a.nextDate.localeCompare(b.nextDate), last: (x) => !x.nextDate },
     "金額順": { ways: ["高い順", "安い順"], by: (a, b) => b.yen - a.yen, last: (x) => x.yen === null },
     "名前順": { ways: ["あ→ん", "ん→あ"], by: (a, b) => a.name.localeCompare(b.name, "ja") },
     "支払い方法順": { ways: ["あ→ん", "ん→あ"], by: (a, b) => paymentOf(a).localeCompare(paymentOf(b), "ja"), last: (x) => !paymentOf(x) },
@@ -1101,6 +1106,11 @@
   const addDays = (ymd, n) => new Date(Date.parse(ymd + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 
   function dueAfter(item) {
+    const next = cycleAfter(item);
+    return item.endDate && next >= item.endDate ? "" : next; // 解約日からあとは、もう支払わない
+  }
+
+  function cycleAfter(item) {
     if (item.cycle === "30日ごと") return addDays(item.nextDate, 30);
     let [y, m] = parts(item.nextDate);
     if (item.cycle === "毎年") y++; else if (++m > 12) { m = 1; y++; }
@@ -1114,7 +1124,7 @@
     const next = paid ? dueAfter(item) : due;
     const p = state.month.find((x) => x.id === item.id && x.date === due);
     if (p) p.paid = paid;
-    Object.assign(item, { paid: paid ? due : "", nextDate: next, daysLeft: daysFrom(state.today, next) });
+    Object.assign(item, { paid: paid ? due : "", nextDate: next, daysLeft: next ? daysFrom(state.today, next) : null });
     const [, m, d] = parts(due);
     showToast(item.name + " の " + m + "/" + d + " 分を" + (paid ? "支払い済みにしました" : "未払いに戻しました"), paid ? () => markPaid(item, false) : null);
     write("setPaid", item.id, paid ? due : "");
@@ -1135,11 +1145,13 @@
     const item = state.items.find((x) => x.id === old.id);
     const was = { item: { ...item }, month: state.month };
     const ended = status === "解約済";
-    Object.assign(item, before ? before.item : { status, nextDate: "", daysLeft: null });
+    // 新しいステータスと食い違う解約日は消える（表の側の setStatus_ と同じ）
+    const endDate = item.endDate && item.endDate <= state.today === ended ? item.endDate : "";
+    Object.assign(item, before ? before.item : { status, endDate, nextDate: "", daysLeft: null });
     state.month = before ? before.month : ended ? state.month.filter((x) => x.id !== item.id) : state.month;
     state.yearlyTotal += (ended ? -1 : 1) * yearlyOf(item);
     showToast(item.name + " を" + (ended ? "解約済みに移しました" : "契約中に戻しました"), before ? null : () => markStatus(item, was.item.status, was));
-    write("setStatus", item.id, status);
+    write("setStatus", item.id, status, before ? before.item.endDate : "");
   }
 
   // 保存を待たずに画面を先に動かし、裏で表に書く
@@ -1212,8 +1224,12 @@
   }
 
   function termsOf(item) {
-    return [paymentOf(item), { "毎年": "年払", "30日ごと": "30日ごと" }[item.cycle] || "月払"].filter(Boolean).join(" / ");
+    return [paymentOf(item), { "毎年": "年払", "30日ごと": "30日ごと" }[item.cycle] || "月払", isBooked(item) && item.nextDate && shortDate(item.endDate) + " 解約"].filter(Boolean).join(" / ");
   }
+
+  // 解約日を入れてあり、まだその日が来ていない契約
+  function isBooked(item) { return item.status === "契約中" && !!item.endDate; }
+  function shortDate(ymd) { return parts(ymd).slice(1).join("/"); }
 
   // 先頭で 2.5 秒止まり、1 秒に 40px で流し、端で 1 秒止まって先頭へ戻る（AE Panel Suite の js/status-marquee.js より先頭の待ちを長くした）
   const HOLD_START = 2500, HOLD_END = 1000;
@@ -1243,7 +1259,7 @@
   function whenOf(item) {
     if (item.status === "解約済") return el("span", { className: "when" }, el("small", { textContent: item.cycle === "30日ごと" ? "30日ごと" : item.day ? (item.cycle === "毎年" ? item.month + "月" : "毎月") + item.day + "日" : "" }));
     if (item.issue) return el("span", { className: "missing", textContent: item.issue });
-    if (!item.nextDate) return el("span", { className: "when" });
+    if (!item.nextDate) return el("span", { className: "when" }, ...(isBooked(item) ? [el("b", { textContent: shortDate(item.endDate) }), el("small", { textContent: "解約" })] : []));
     const [, m, d] = parts(item.nextDate);
     return el("span", { className: "when" },
       item.daysLeft <= 1 ? el("span", { className: "seal", textContent: item.daysLeft ? "明日" : "今日" }) : null,
@@ -1312,14 +1328,15 @@
     editing = item && { ...item }; // 「元に戻す」で使うので、開いたときのまま取っておく
     candidate = found;
     const f = editorForm.elements;
-    const v = item ? Object.assign({}, item, draft) : Object.assign({ name: "", amount: null, currency: "円", cycle: "毎月", month: null, day: null, status: "契約中", notify: true, payment: "", card: "", startDate: "", memo: "" },
+    const v = item ? Object.assign({}, item, draft) : Object.assign({ name: "", amount: null, currency: "円", cycle: "毎月", month: null, day: null, status: "契約中", notify: true, payment: "", card: "", startDate: "", endDate: "", memo: "" },
       found && { name: found.name, amount: found.amount, currency: found.currency, cycle: found.cycle, month: parts(found.due || found.date)[1], day: parts(found.due || found.date)[2] }, draft);
     $("editorTitle").textContent = item ? item.name : "契約を追加";
-    for (const key of ["name", "amount", "currency", "cycle", "month", "day", "status", "startDate", "memo"]) f[key].value = v[key] === null ? "" : v[key];
+    for (const key of ["name", "amount", "currency", "cycle", "month", "day", "status", "startDate", "endDate", "memo"]) f[key].value = v[key] === null ? "" : v[key];
     f.notify.value = v.notify ? "する" : "しない";
     fillPayments(v);
     syncCycle();
     syncConverted();
+    syncEnd();
     resetDelete();
     // 候補からの追加と開き直しは、そのまま閉じても保存する
     editorBase = found || draft ? "" : JSON.stringify(editorNow());
@@ -1333,6 +1350,36 @@
     $("dayField").hidden = every30;
     if (every30) $("dayField").after($("startField")); else editorForm.elements.status.closest(".field").after($("startField"));
     $("startField").firstElementChild.textContent = every30 ? "前に払った日" : "開始日";
+  }
+
+  // 解約日までに残っている最後の支払い。入れた日付で支払いがどうなるかを、その場で見せる
+  function syncEnd() {
+    const f = editorForm.elements, end = f.endDate.value;
+    let text = "";
+    if (end > state.today) {
+      const last = lastDue({ cycle: f.cycle.value, month: Number(f.month.value), day: Number(f.day.value), startDate: f.startDate.value, endDate: end });
+      if (last === null) text = "";
+      else text = last < state.today || (editing && editing.paid && last <= editing.paid) ? "支払いは残っていません" : "最後の支払い " + dateLabel(last);
+    }
+    $("endOutcome").textContent = text;
+  }
+
+  // 解約日より前で最後の支払日。無ければ ""、支払日が決まらない契約は null
+  function lastDue({ cycle, month, day, startDate, endDate }) {
+    if (cycle === "30日ごと") {
+      if (!startDate) return null;
+      const n = Math.ceil(daysFrom(startDate, endDate) / 30) - 1;
+      return n < 0 ? "" : addDays(startDate, n * 30);
+    }
+    if (!day || (cycle === "毎年" && !month)) return null;
+    let [y, m] = parts(endDate);
+    for (let i = 0; i <= 12; i++) {
+      const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const date = [y, String(m).padStart(2, "0"), String(Math.min(day, last)).padStart(2, "0")].join("-");
+      if ((cycle !== "毎年" || m === month) && date < endDate) return date < startDate ? "" : date;
+      if (--m < 1) { m = 12; y--; }
+    }
+    return "";
   }
 
   // 一度入れたカードは「カード *1234」として選べる。新しいカードは「カード（下4桁を入れる）」から足す
@@ -1377,7 +1424,7 @@
     const f = editorForm.elements;
     trimCard({});
     const item = { id: editing ? editing.id : "", amount: amountText(), notify: f.notify.value === "する", candidateId: candidate ? candidate.id : "" };
-    for (const name of ["name", "currency", "cycle", "month", "day", "status", "startDate", "memo"]) item[name] = f[name].value;
+    for (const name of ["name", "currency", "cycle", "month", "day", "status", "startDate", "endDate", "memo"]) item[name] = f[name].value;
     const known = f.payment.value.match(/^カード \*(\d{4})$/);
     item.payment = known ? "カード" : f.payment.value;
     item.card = known ? known[1] : f.card.value;
@@ -1729,6 +1776,16 @@
     if (f.cycle.value === "30日ごと" && !f.startDate.value && editing && editing.nextDate) f.startDate.value = editing.nextDate;
     syncCycle();
   });
+  // 解約日とステータスは、あとから変えた方に合わせる
+  editorForm.elements.endDate.addEventListener("change", () => {
+    const f = editorForm.elements;
+    if (f.endDate.value) f.status.value = f.endDate.value <= state.today ? "解約済" : "契約中";
+  });
+  editorForm.elements.status.addEventListener("change", () => {
+    const f = editorForm.elements;
+    if (f.endDate.value && f.endDate.value <= state.today !== (f.status.value === "解約済")) f.endDate.value = "";
+  });
+  ["input", "change"].forEach((type) => editorForm.addEventListener(type, syncEnd));
   ["input", "change", "compositionend"].forEach((type) => editorForm.elements.card.addEventListener(type, trimCard));
   editorForm.elements.payment.addEventListener("change", () => { syncCard(); if (!$("cardField").hidden) editorForm.elements.card.focus(); });
   editorForm.elements.currency.addEventListener("change", syncConverted);
@@ -1901,9 +1958,14 @@
       if (!last || last.today > today) return null;
       if (last.today === today) return last;
       const [y, m] = parts(today);
+      last.items.filter((x) => isBooked(x) && x.endDate <= today).forEach((x) => {
+        Object.assign(x, { status: "解約済", nextDate: "", daysLeft: null });
+        last.month = last.month.filter((p) => p.id !== x.id);
+        last.yearlyTotal -= yearlyOf(x);
+      });
       last.items.filter((x) => x.nextDate).forEach((x) => {
-        while (x.nextDate < today) x.nextDate = dueAfter(x);
-        x.daysLeft = daysFrom(today, x.nextDate);
+        while (x.nextDate && x.nextDate < today) x.nextDate = dueAfter(x);
+        x.daysLeft = x.nextDate ? daysFrom(today, x.nextDate) : null;
         if (x.paid < today) x.paid = "";
       });
       if (last.today.slice(0, 7) !== today.slice(0, 7)) {
