@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="1c7ef8efce70">
+<meta name="version" content="a6431805f89a">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -570,7 +570,7 @@
     const sum = rest.reduce((a, p) => a + p.yen, 0);
     $("sum").disabled = false;
     $("rest").replaceChildren(m + "月の残り", el("b", { textContent: comma(sum) }), "円（" + rest.length + "件）");
-    const yearly = state.yearlyTotal - state.items.filter((x) => x.status === "契約中" && !isCounted(x)).reduce((a, x) => a + yearlyOf(x), 0);
+    const yearly = state.items.filter((x) => x.status === "契約中" && isCounted(x)).reduce((a, x) => a + yearlyOf(x), 0);
     $("totals").textContent = "月平均 " + comma(Math.round(yearly / 12)) + "円、1年で " + comma(yearly) + "円";
 
     const byDay = {};
@@ -1138,7 +1138,15 @@
     write("setPaid", item.id, paid ? due : "");
   }
 
-  const yearlyOf = (item) => item.cycle === "30日ごと" ? Math.round((item.yen || 0) * 365 / 30) : (item.yen || 0) * (item.cycle === "毎年" ? 1 : 12);
+  // 1 年以内の解約日が入っている契約は、解約日までにこれから払う分だけを数える。コード.js の yearlyYen_ と同じ決まり
+  function yearlyOf(item) {
+    const yen = item.yen || 0;
+    const full = item.cycle === "30日ごと" ? Math.round(yen * 365 / 30) : yen * (item.cycle === "毎年" ? 1 : 12);
+    if (!item.endDate || item.endDate >= Number(state.today.slice(0, 4)) + 1 + state.today.slice(4)) return full;
+    let sum = 0;
+    for (let nextDate = item.nextDate; nextDate; nextDate = dueAfter({ ...item, nextDate })) sum += yen;
+    return Math.min(sum, full);
+  }
 
   // 今月の残り・月平均・1 年の合計に入れない契約の ID。この端末だけが覚え、表には書かない（ユーザー指定）
   function markCounted(item, counted) {
@@ -1157,7 +1165,6 @@
     const endDate = item.endDate && item.endDate <= state.today === ended ? item.endDate : "";
     Object.assign(item, before ? before.item : { status, endDate, nextDate: "", daysLeft: null });
     state.month = before ? before.month : ended ? state.month.filter((x) => x.id !== item.id) : state.month;
-    state.yearlyTotal += (ended ? -1 : 1) * yearlyOf(item);
     showToast(item.name + " を" + (ended ? "解約済みに移しました" : "契約中に戻しました"), before ? null : () => markStatus(item, was.item.status, was));
     write("setStatus", item.id, status, before ? before.item.endDate : "");
   }
@@ -1174,10 +1181,7 @@
     if (day) Object.assign(item, { day, nextDate: back ? back.nextDate : c.due });
     old.moved = moved;
     const yen = currency !== "ドル" ? amount : state.rate ? Math.round(amount * state.rate.rate) : null;
-    const before = yearlyOf(item);
     Object.assign(item, { amount, currency, yen });
-    state.yearlyTotal += yearlyOf(item) - before;
-    state.monthlyAverage = Math.round(state.yearlyTotal / 12);
     state.month.filter((x) => x.id === item.id).forEach((x) => { x.yen = yen || 0; });
     state.candidates = back ? [c, ...state.candidates] : state.candidates.filter((x) => x.id !== c.id);
     renderFound();
@@ -1976,7 +1980,6 @@
       last.items.filter((x) => isBooked(x) && x.endDate <= today).forEach((x) => {
         Object.assign(x, { status: "解約済", nextDate: "", daysLeft: null });
         last.month = last.month.filter((p) => p.id !== x.id);
-        last.yearlyTotal -= yearlyOf(x);
       });
       last.items.filter((x) => x.nextDate).forEach((x) => {
         while (x.nextDate && x.nextDate < today) x.nextDate = dueAfter(x);
