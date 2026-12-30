@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="54c750f68c75">
+<meta name="version" content="1c7ef8efce70">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -636,12 +636,20 @@
       ...list.map((p) => line("", [p.name, p.paid ? el("small", { textContent: "支払い済み" }) : null], p.yen))));
   }
 
+  // メールに書いてある次の支払日が台帳とずれていれば、その日。31 日払いの月末など、同じ意味の日は除く
+  function movedDay(item, c) {
+    if (item.cycle !== "毎月" || !c.due || !item.day) return 0;
+    const [y, m, d] = c.due.split("-").map(Number);
+    return d === Math.min(item.day, new Date(y, m, 0).getDate()) ? 0 : d;
+  }
+
   function renderFound() {
     $("found").hidden = !state.candidates.length;
     $("foundList").replaceChildren(...state.candidates.map((c) => {
       const item = c.itemId && state.items.find((x) => x.id === c.itemId);
       if (item) {
-        const fix = el("button", { type: "button", className: "main", textContent: "この金額に直す" });
+        const day = movedDay(item, c);
+        const fix = el("button", { type: "button", className: "main", textContent: day ? "金額と支払日を直す" : "この金額に直す" });
         const keep = el("button", { type: "button", className: "sub", textContent: "そのままにする" });
         fix.addEventListener("click", () => fixPrice(c));
         keep.addEventListener("click", () => {
@@ -651,7 +659,7 @@
         });
         return el("article", {},
           el("div", { className: "head" }, el("b", { textContent: item.name }), priceOf({ ...c, status: "" })),
-          el("p", {}, "台帳は " + (item.currency === "ドル" ? "$" + item.amount.toFixed(2) : comma(item.amount) + "円") + "です。金額が変わったようです。", el("br", {}), dateLabel(c.date) + " " + c.subject, el("br", {}), c.from, el("br", {}), "受信: " + c.account),
+          el("p", {}, "台帳は " + (item.currency === "ドル" ? "$" + item.amount.toFixed(2) : comma(item.amount) + "円") + (day ? "・毎月" + item.day + "日" : "") + "です。金額が変わったようです。", el("br", {}), ...(day ? ["次の支払い: " + dateLabel(c.due), el("br", {})] : []), dateLabel(c.date) + " " + c.subject, el("br", {}), c.from, el("br", {}), "受信: " + c.account),
           el("div", { className: "buttons" }, keep, fix));
       }
       const add = el("button", { type: "button", className: "main", textContent: "台帳に追加する" });
@@ -1159,8 +1167,12 @@
   function fixPrice(c, back = null) {
     const item = state.items.find((x) => x.id === c.itemId);
     if (!item) return;
-    const old = { amount: item.amount, currency: item.currency };
+    const old = { amount: item.amount, currency: item.currency, day: item.day, nextDate: item.nextDate };
     const { amount, currency } = back || c;
+    const moved = back ? back.moved : movedDay(item, c);
+    const day = moved ? (back ? back.day : moved) : null;
+    if (day) Object.assign(item, { day, nextDate: back ? back.nextDate : c.due });
+    old.moved = moved;
     const yen = currency !== "ドル" ? amount : state.rate ? Math.round(amount * state.rate.rate) : null;
     const before = yearlyOf(item);
     Object.assign(item, { amount, currency, yen });
@@ -1169,8 +1181,8 @@
     state.month.filter((x) => x.id === item.id).forEach((x) => { x.yen = yen || 0; });
     state.candidates = back ? [c, ...state.candidates] : state.candidates.filter((x) => x.id !== c.id);
     renderFound();
-    showToast(item.name + " の金額を" + (back ? "戻しました" : "直しました"), back ? null : () => fixPrice(c, old));
-    write("setPrice", item.id, amount, currency, c.id, !back);
+    showToast(item.name + (moved ? " の金額と支払日を" : " の金額を") + (back ? "戻しました" : "直しました"), back ? null : () => fixPrice(c, old));
+    write("setPrice", item.id, amount, currency, c.id, !back, day);
   }
 
   async function write(...args) {
@@ -1756,7 +1768,10 @@
       if (!here()) return result.found ? "支払いメールから " + result.found + " 件見つけました。一覧の上に出ています。" : "台帳に無いサブスクも、金額の変わった契約もありませんでした。";
       renderAccounts();
       const c = result.count;
-      $("testResult").textContent = (result.found ? result.found + " 件見つけました。閉じると一覧の上に出ます。" : "過去 40 日のメールに、台帳に無いサブスクも、金額の変わった契約もありませんでした。") +
+      const owner = state.settings.mailAccounts.find((a) => a.owner) || { email: "この台帳の持ち主" };
+      const others = state.settings.mailAccounts.some((a) => !a.owner);
+      $("testResult").textContent = (result.found ? result.found + " 件見つけました。閉じると一覧の上に出ます。" : owner.email + " の過去 40 日のメールには、台帳に無いサブスクも、金額の変わった契約もありませんでした。") +
+        (others ? "ほかの Gmail はここからは調べられず、毎日 1 回、自動で調べます。" : "") +
         "調べたのは " + c.mails + " 通、支払いらしい件名は " + c.payment + " 通（台帳にある契約 " + c.managed + "、サブスクではなさそう " + c.notRecurring + "、金額が読めない " + c.noPrice + "、前に出した候補 " + c.seen + "）です。";
       $("testResult").hidden = false;
     });
