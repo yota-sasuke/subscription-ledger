@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="a6431805f89a">
+<meta name="version" content="ceb0e5fb7fe2">
 <title>サブスク管理</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
@@ -1185,8 +1185,9 @@
     state.month.filter((x) => x.id === item.id).forEach((x) => { x.yen = yen || 0; });
     state.candidates = back ? [c, ...state.candidates] : state.candidates.filter((x) => x.id !== c.id);
     renderFound();
-    showToast(item.name + (moved ? " の金額と支払日を" : " の金額を") + (back ? "戻しました" : "直しました"), back ? null : () => fixPrice(c, old));
+    showToast(item.name + (moved ? " の金額と支払日を" : " の金額を") + (back ? "戻しました" : c.paid ? "直し、支払いを記録しました" : "直しました"), back ? null : () => fixPrice(c, old));
     write("setPrice", item.id, amount, currency, c.id, !back, day);
+    if (view === "log") loadLog(); // 書き終わるのを待ってから読む
   }
 
   async function write(...args) {
@@ -1275,7 +1276,7 @@
   function whenOf(item) {
     if (item.status === "解約済") return el("span", { className: "when" }, el("small", { textContent: item.cycle === "30日ごと" ? "30日ごと" : item.day ? (item.cycle === "毎年" ? item.month + "月" : "毎月") + item.day + "日" : "" }));
     if (item.issue) return el("span", { className: "missing", textContent: item.issue });
-    if (!item.nextDate) return el("span", { className: "when" }, ...(isBooked(item) ? [el("b", { textContent: shortDate(item.endDate) }), el("small", { textContent: "解約" })] : []));
+    if (!item.nextDate) return el("span", { className: "when" }, isBooked(item) ? el("small", {}, "支払いなし", el("br", {}), shortDate(item.endDate) + " 解約") : "");
     const [, m, d] = parts(item.nextDate);
     return el("span", { className: "when" },
       item.daysLeft <= 1 ? el("span", { className: "seal", textContent: item.daysLeft ? "明日" : "今日" }) : null,
